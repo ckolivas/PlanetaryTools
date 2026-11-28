@@ -2,7 +2,7 @@
 
 [Project overview and downloads](../README.md) · [PDF edition](../Planetary-Tools-Manual.pdf) · [Development guide](development.md)
 
-Revised **26 November 2026**. Covers application build **5b023ef**, labelled **1.5.3**. Screenshots show the Linux Qt interface; window appearance can differ on other operating systems. Screenshots of changed controls have been refreshed; unchanged tools retain their earlier illustrations.
+Revised **29 November 2026**. Covers application build **c049a68**, labelled **1.5.4**. Screenshots show the Linux Qt interface; window appearance can differ on other operating systems. Screenshots of changed controls have been refreshed; unchanged tools retain their earlier illustrations.
 
 ## Contents
 
@@ -300,6 +300,8 @@ Increase contrast in detail at several spatial scales. Fine affects the smallest
 2. Optionally enable Luminance (BT.709) to sharpen brightness detail and add that change back to RGB.
 3. For a calculated starting point, set Target noise and Target contrast, then press Auto. Compare the result with preview off. Auto stays pressed until you change a slider, option or target, or click Auto again to release it and keep its amounts; accepted while pressed, it is remembered as Auto, so batch steps from Last values or Current workflow search each image.
 4. Check the limb, rings and small bright features before accepting. Follow with denoising if sharpening has amplified noise.
+
+<a id="how-auto-chooses-amounts"></a>
 
 ### How Auto chooses amounts
 
@@ -1040,7 +1042,7 @@ Input/output directories and output-depth preferences persist; the output folder
 
 Use view controls to inspect pixels and Help to identify the running version or check for a newer published release.
 
-<img src="images/about.png" alt="About Planetary Tools showing version 1.5.3" width="400">
+<img src="images/about.png" alt="About Planetary Tools showing version 1.5.4" width="400">
 
 <img src="images/updates.png" alt="Update check displaying a network connection error" width="550">
 
@@ -1060,7 +1062,14 @@ Use view controls to inspect pixels and Help to identify the running version or 
 
 ### Manual build identification
 
-This manual covers application build 5b023ef, labelled 1.5.3. Changes since the 1.5.2 manual include:
+This manual covers application build c049a68, labelled 1.5.4. Changes since the 1.5.3 manual include:
+
+- Wavelet Sharpen Auto meets Target noise and Target contrast together, raising Fine again when a coarser slider takes over part of the sharpening, and searches in fewer trials; an image already noisier than Target noise is left unsharpened. See [How Auto chooses amounts](#how-auto-chooses-amounts).
+- Adaptive Deconvolution Auto finds the same amount in fewer trials.
+- The pointer shows an hourglass while PT works on something that cannot be cancelled, such as opening or saving an image or applying a tool. The window keeps redrawing while an image loads or saves.
+- Correct Optical Aberrations has Enhance, showing the image as OKLab lightness so faint moons stand out.
+
+1.5.3 added, since the 1.5.2 manual:
 
 - Edit > Copy Image and Paste Image move images through the system clipboard.
 - Clicking a pressed Auto in Wavelet Sharpen or Adaptive Deconvolution releases it and keeps the amounts it found.
@@ -1146,7 +1155,7 @@ Check crop bounds, Moon Enhance margin, sensitivity and Max moons, and tone/clam
 
 ### Source and revision
 
-Revised 26 November 2026 for application build 5b023ef. The author's camera-preset and sharpening guidance is retained; examples are starting points to adjust for each capture.
+Revised 29 November 2026 for application build c049a68. The author's camera-preset and sharpening guidance is retained; examples are starting points to adjust for each capture.
 
 [Back to contents](#contents)
 
