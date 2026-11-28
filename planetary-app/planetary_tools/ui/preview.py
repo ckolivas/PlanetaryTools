@@ -10,6 +10,7 @@ from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from planetary_tools.core.colour import linear_to_srgb, rgb_to_oklab_L
 from planetary_tools.filters.registry import FilterOutputStats
+from planetary_tools.ui.busy import busy_cursor
 
 
 @dataclass
@@ -173,6 +174,11 @@ class PreviewController(QObject):
             self._run_preview()
 
     def finish(self, apply: bool) -> np.ndarray | None:
+        # Waiting for the worker, or applying the filter, cannot be cancelled.
+        with busy_cursor():
+            return self._finish(apply)
+
+    def _finish(self, apply: bool) -> np.ndarray | None:
         self._timer.stop()
         self._active = False
         self._needs_rerun = False

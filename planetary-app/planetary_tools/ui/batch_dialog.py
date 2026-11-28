@@ -43,6 +43,7 @@ from planetary_tools.core.presets import ensure_builtin_presets
 from planetary_tools.core.undo import AppliedOperation
 from planetary_tools.filters.registry import FILTERS, batch_filters
 from planetary_tools.ui.dialogs import edit_filter_params
+from planetary_tools.ui.busy import BusyState
 from planetary_tools.ui.file_dialog import QFileDialog
 from planetary_tools.ui.file_drop import ImageDropTarget, FileDropList
 from planetary_tools.ui.file_filters import image_file_filters
@@ -99,6 +100,8 @@ class BatchDialog(QDialog):
         current_operations: list[AppliedOperation] | None = None,
     ) -> None:
         super().__init__(parent)
+        # The batch has no cancel, so the hourglass shows while it runs.
+        self._running_cursor = BusyState()
         self._current_operations = list(current_operations or [])
         self.setWindowTitle("Batch Processing")
         self.setMinimumWidth(520)
@@ -674,6 +677,7 @@ class BatchDialog(QDialog):
         self._worker.finished_ok.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
+        self._running_cursor.set(True)
 
     def _on_progress(self, current: int, total: int, message: str) -> None:
         self._progress.setMaximum(max(total, 1))
@@ -681,6 +685,7 @@ class BatchDialog(QDialog):
         self._status.setText(f"Processing {message} ({current}/{total})")
 
     def _on_finished(self, result: object) -> None:
+        self._running_cursor.set(False)
         self._run_btn.setEnabled(True)
         r = result  # type: BatchResult
         msg = f"Processed {r.processed} image(s)."
@@ -696,6 +701,7 @@ class BatchDialog(QDialog):
             QMessageBox.information(self, "Batch complete", msg)
 
     def _on_failed(self, message: str) -> None:
+        self._running_cursor.set(False)
         self._run_btn.setEnabled(True)
         self._status.setText("Batch failed")
         QMessageBox.critical(self, "Batch failed", message)
@@ -706,3 +712,5 @@ class BatchDialog(QDialog):
             event.ignore()
             return
         super().closeEvent(event)
+        # Closed with no run in progress: no hourglass may outlast it.
+        self._running_cursor.set(False)

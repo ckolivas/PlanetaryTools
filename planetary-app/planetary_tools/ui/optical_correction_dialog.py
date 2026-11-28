@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 
 from planetary_tools.filters import optical_correction as oc
 from planetary_tools.filters.registry import FILTERS
+from planetary_tools.ui.busy import busy_cursor
 from planetary_tools.ui.dialogs import _FilterDialog
 from planetary_tools.ui.file_dialog import QFileDialog
 from planetary_tools.ui.recent_files import last_open_directory, last_save_directory
@@ -228,7 +229,8 @@ class OpticalCorrectionDialog(_FilterDialog):
             self._set_pick_hint()
         else:
             search = size/2.0 + 4.0 if size > 0 else oc.SELECT_SEARCH_PX
-            found = oc.select_moon(data, self._input_is_grayscale, cx, cy, search)
+            with busy_cursor():
+                found = oc.select_moon(data, self._input_is_grayscale, cx, cy, search)
             if found is None:
                 self._set_pick_hint("No moon found there. Click closer to it, or "
                                     "drag a box around it.")
@@ -276,9 +278,10 @@ class OpticalCorrectionDialog(_FilterDialog):
             return
         else:
             try:
-                found = oc.measure_image_psf(
-                    data, self._input_is_grayscale, **self._selection_params(),
-                    per_channel=True)
+                with busy_cursor():
+                    found = oc.measure_image_psf(
+                        data, self._input_is_grayscale, **self._selection_params(),
+                        per_channel=True)
             except oc.NoMoonError as exc:
                 QMessageBox.warning(self, "Save PSF", str(exc))
                 return
@@ -314,6 +317,10 @@ class OpticalCorrectionDialog(_FilterDialog):
         self.params_changed.emit()
 
     def _update_measurement(self) -> None:
+        with busy_cursor():
+            self._measure()
+
+    def _measure(self) -> None:
         data = self._data()
         if data is None:
             return

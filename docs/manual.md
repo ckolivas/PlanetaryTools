@@ -55,6 +55,8 @@ Planetary Tools (PT) processes already-stacked planetary images. Open a still im
 3. Choose a processing tool from Enhance or Colours. Its controls appear in the filter dock while the canvas remains visible.
 4. Apply changes with OK, or Cancel to return to the image as it was when the tool opened.
 
+The pointer turns to an hourglass while PT is working on something that cannot be cancelled, such as opening, saving, applying a tool, updating the preview, or a batch run. Work with a progress window and Cancel button, such as Auto in Wavelet Sharpen, keeps the normal pointer.
+
 ### Undocking, resizing and reattaching tool panels
 
 The tool panel beside the image can be undocked into a separate floating window. Click its title-bar undock button, then move the window by dragging its title bar. Hover over the undock/reattach and close buttons for help.

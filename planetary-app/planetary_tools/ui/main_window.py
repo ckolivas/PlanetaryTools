@@ -57,6 +57,7 @@ from planetary_tools.io.loader import (
 )
 from planetary_tools.filters.registry import FILTERS
 from planetary_tools.ui.batch_dialog import BatchDialog
+from planetary_tools.ui.busy import BusyState, busy_cursor, cancellable
 from planetary_tools.ui.clipboard import (
     document_from_qimage, image_file_from_mime, qimage_from_document,
 )
@@ -297,6 +298,7 @@ class MainWindow(QMainWindow):
         self._filter_dialog_open = False
         self._undo = UndoManager(on_change=self._update_undo_actions)
         self._preview = PreviewController(parent=self)
+        self._preview_busy = BusyState()
         self._preview.preview_updated.connect(self._refresh_canvas_display)
         self._preview.preview_failed.connect(self._on_preview_failed)
         self._preview.busy_changed.connect(self._on_preview_busy)
@@ -777,6 +779,7 @@ class MainWindow(QMainWindow):
             action.setToolTip(text)
 
     def _on_preview_busy(self, busy: bool) -> None:
+        self._preview_busy.set(busy)
         if busy:
             self._status.showMessage("Updating preview…")
         elif self._status.currentMessage() == "Updating preview…":
@@ -787,6 +790,10 @@ class MainWindow(QMainWindow):
         self._status.showMessage(f"Preview failed: {message}")
 
     def _refresh_canvas_display(self) -> None:
+        with busy_cursor():
+            self._show_canvas_display()
+
+    def _show_canvas_display(self) -> None:
         if self._document is None:
             return
         if self._preview.is_active:
@@ -846,7 +853,8 @@ class MainWindow(QMainWindow):
     def _set_document(self, doc: ImageDocument) -> None:
         self._document = doc
         self._undo.clear()
-        self._canvas.set_document(doc)
+        with busy_cursor():
+            self._canvas.set_document(doc)
         self._canvas.set_zoom(1.0)
         self._zoom_combo.setCurrentText("100%")
         self.setWindowTitle(f"Planetary Tools — {doc.title()}")
@@ -907,7 +915,8 @@ class MainWindow(QMainWindow):
     def _write_document(self, path: str, bit_depth: int | None = None) -> None:
         if self._document is None:
             return
-        save_image(self._document, path, bit_depth=bit_depth)
+        with busy_cursor():
+            save_image(self._document, path, bit_depth=bit_depth)
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
         message = f"Saved {path}"
         if self._save_workflow_act.isChecked():
@@ -981,7 +990,8 @@ class MainWindow(QMainWindow):
         ):
             return False
         try:
-            doc = load_image(path)
+            with busy_cursor():
+                doc = load_image(path)
         except Exception as exc:
             QMessageBox.critical(self, "Open failed", str(exc))
             return False
@@ -1227,60 +1237,62 @@ class MainWindow(QMainWindow):
         self._filter_dialog_open = True
         self._filter_accepted = False
         try:
-            self._clear_filter_panel()
-            self._filter_host_layout.addWidget(dlg)
-            self._filter_dock.setWindowTitle(label)
-            # Size the dock to this dialog's rendered content so nothing is
-            # clipped regardless of font metrics.
-            self._filter_dock.set_panel_width(self._panel_width_for(dlg), type(dlg).__name__)
-            self._filter_dock.show()
+            # Setting up measures the image and runs the first preview.
+            with busy_cursor():
+                self._clear_filter_panel()
+                self._filter_host_layout.addWidget(dlg)
+                self._filter_dock.setWindowTitle(label)
+                # Size the dock to this dialog's rendered content so nothing is
+                # clipped regardless of font metrics.
+                self._filter_dock.set_panel_width(self._panel_width_for(dlg), type(dlg).__name__)
+                self._filter_dock.show()
 
-            tex, chroma = self._document.noise_context()
-            dlg.set_input_brightness(
-                self._document.data,
-                self._document.is_grayscale,
-                noise_texture_scale=tex,
-                noise_chromatic=chroma,
-            )
+                tex, chroma = self._document.noise_context()
+                dlg.set_input_brightness(
+                    self._document.data,
+                    self._document.is_grayscale,
+                    noise_texture_scale=tex,
+                    noise_chromatic=chroma,
+                )
 
-            self._preview.start(self._document.data, self._document.is_grayscale)
-            self._preview.set_filter_func(dlg.build_preview_func())
-            self._preview.set_preview_enabled(dlg.preview.isChecked())
+                self._preview.start(self._document.data, self._document.is_grayscale)
+                self._preview.set_filter_func(dlg.build_preview_func())
+                self._preview.set_preview_enabled(dlg.preview.isChecked())
 
-            dlg.params_changed.connect(self._on_dialog_params_changed)
-            dlg.preview_now.connect(self._preview.update_now)
-            dlg.preview_toggled.connect(self._preview.set_preview_enabled)
-            dlg.difference_toggled.connect(self._refresh_canvas_display)
-            dlg.view_changed.connect(self._refresh_canvas_display)
-            self._preview.preview_updated.connect(self._update_dialog_brightness)
-            self._filter_dock.closed.connect(self._on_filter_dock_closed)
-            picks_region = bool(getattr(dlg, "picks_canvas_region", False))
-            if picks_region:
-                self._canvas.region_picked.connect(dlg.set_picked_region)
-                dlg.markers_changed.connect(self._canvas.set_markers)
-                # A dialog with region_pick_active picks only while it says so.
-                active = getattr(dlg, "region_pick_active", None)
-                self._canvas.set_region_pick_enabled(active() if active else True)
-                if active:
-                    dlg.region_pick_toggled.connect(self._canvas.set_region_pick_enabled)
-                dlg.refresh_markers()
+                dlg.params_changed.connect(self._on_dialog_params_changed)
+                dlg.preview_now.connect(self._preview.update_now)
+                dlg.preview_toggled.connect(self._preview.set_preview_enabled)
+                dlg.difference_toggled.connect(self._refresh_canvas_display)
+                dlg.view_changed.connect(self._refresh_canvas_display)
+                self._preview.preview_updated.connect(self._update_dialog_brightness)
+                self._filter_dock.closed.connect(self._on_filter_dock_closed)
+                picks_region = bool(getattr(dlg, "picks_canvas_region", False))
+                if picks_region:
+                    self._canvas.region_picked.connect(dlg.set_picked_region)
+                    dlg.markers_changed.connect(self._canvas.set_markers)
+                    # A dialog with region_pick_active picks only while it says so.
+                    active = getattr(dlg, "region_pick_active", None)
+                    self._canvas.set_region_pick_enabled(active() if active else True)
+                    if active:
+                        dlg.region_pick_toggled.connect(self._canvas.set_region_pick_enabled)
+                    dlg.refresh_markers()
 
-            def on_accept() -> None:
-                self._filter_accepted = True
-                if self._filter_loop is not None:
-                    self._filter_loop.quit()
+                def on_accept() -> None:
+                    self._filter_accepted = True
+                    if self._filter_loop is not None:
+                        self._filter_loop.quit()
 
-            def on_reject() -> None:
-                self._filter_accepted = False
-                if self._filter_loop is not None:
-                    self._filter_loop.quit()
+                def on_reject() -> None:
+                    self._filter_accepted = False
+                    if self._filter_loop is not None:
+                        self._filter_loop.quit()
 
-            dlg.accepted.connect(on_accept)
-            dlg.rejected.connect(on_reject)
+                dlg.accepted.connect(on_accept)
+                dlg.rejected.connect(on_reject)
 
-            self._active_filter_dlg = dlg
-            self._preview.update_now()
-            self._update_dialog_brightness()
+                self._active_filter_dlg = dlg
+                self._preview.update_now()
+                self._update_dialog_brightness()
 
             self._filter_loop = QEventLoop(self)
             self._filter_loop.exec()
@@ -1302,22 +1314,24 @@ class MainWindow(QMainWindow):
             dlg.rejected.disconnect(on_reject)
             self._active_filter_dlg = None
 
-            if self._filter_accepted:
-                dlg.save_last_preset()
-                operation = self._applied_operation(label, dlg.filter_id, dlg.reusable_params())
-                result = self._preview.finish(apply=True)
-                if result is not None:
-                    as_gray = bool(getattr(dlg, "result_is_grayscale", False))
-                    if as_gray and result.ndim == 3:
-                        result = result[..., 0]
-                    self._commit_filter(label, result, grayscale=as_gray or None,
-                                        operation=operation)
+            with busy_cursor():
+                if self._filter_accepted:
+                    dlg.save_last_preset()
+                    operation = self._applied_operation(
+                        label, dlg.filter_id, dlg.reusable_params())
+                    result = self._preview.finish(apply=True)
+                    if result is not None:
+                        as_gray = bool(getattr(dlg, "result_is_grayscale", False))
+                        if as_gray and result.ndim == 3:
+                            result = result[..., 0]
+                        self._commit_filter(label, result, grayscale=as_gray or None,
+                                            operation=operation)
+                    else:
+                        self._preview.finish(apply=False)
+                        self._canvas.refresh()
                 else:
                     self._preview.finish(apply=False)
                     self._canvas.refresh()
-            else:
-                self._preview.finish(apply=False)
-                self._canvas.refresh()
         finally:
             if getattr(dlg, "picks_canvas_region", False):
                 self._canvas.set_region_pick_enabled(False)
@@ -1368,6 +1382,11 @@ class MainWindow(QMainWindow):
     ) -> None:
         if self._document is None:
             return
+        with busy_cursor():
+            self._commit_result(label, result, grayscale, operation)
+
+    def _commit_result(self, label: str, result: np.ndarray, grayscale: bool | None,
+                       operation: AppliedOperation | None) -> None:
         self._undo.record(
             self._document.data,
             self._document.is_grayscale,
@@ -1464,7 +1483,8 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            sec_doc = load_image(path)
+            with busy_cursor():
+                sec_doc = load_image(path)
         except Exception as exc:
             QMessageBox.critical(self, "Load failed", str(exc))
             return
@@ -1571,8 +1591,10 @@ class MainWindow(QMainWindow):
             if reply != QMessageBox.StandardButton.Yes:
                 return
         try:
-            for name, idx in (("red", 0), ("green", 1), ("blue", 2)):
-                save_channel(self._document.data[..., idx], out_paths[name], bit_depth=bit_depth)
+            with busy_cursor():
+                for name, idx in (("red", 0), ("green", 1), ("blue", 2)):
+                    save_channel(self._document.data[..., idx], out_paths[name],
+                                 bit_depth=bit_depth)
             remember_save_path(base)
             self._status.showMessage(f"Saved RGB channels to {base.parent}")
         except Exception as exc:
@@ -1600,7 +1622,8 @@ class MainWindow(QMainWindow):
         if not self._confirm_unsaved_changes("before pasting an image"):
             return
         try:
-            doc = document_from_qimage(QApplication.clipboard().image())
+            with busy_cursor():
+                doc = document_from_qimage(QApplication.clipboard().image())
         except Exception as exc:
             QMessageBox.critical(self, "Paste failed", str(exc))
             return
@@ -1621,36 +1644,41 @@ class MainWindow(QMainWindow):
             return
         assignment = dlg.channel_assignment()
         try:
-            channels: dict[str, np.ndarray] = {}
-            for name, path in assignment.items():
-                channels[name] = load_image(path).data[..., 0]
-            if len({arr.shape for arr in channels.values()}) != 1:
-                raise ValueError("All channel images must have identical dimensions.")
-            if dlg.align_channels() and len(channels) > 1:
-                reference_name = next(
-                    name for name in _ALIGN_PRIORITY if name in channels
-                )
-                reference = channels[reference_name]
-                for name in list(channels.keys()):
-                    if name != reference_name:
-                        channels[name] = align_channel(reference, channels[name])
-            if len(channels) == 2:
-                missing = ({"Red", "Green", "Blue"} - channels.keys()).pop()
-                name_a, name_b = channels.keys()
-                w_a, w_b = _LUMA_WEIGHTS[name_a], _LUMA_WEIGHTS[name_b]
-                calculated = (
-                    w_a * channels[name_a] + w_b * channels[name_b]
-                ) / (w_a + w_b)
-                channels[missing] = calculated.astype(np.float32)
-            composed = np.stack(
-                [channels["Red"], channels["Green"], channels["Blue"]], axis=-1
-            ).astype(np.float32)
-            doc = ImageDocument(data=composed, is_grayscale=False, modified=True)
-            doc.pin_noise_context()
-            self._set_document(doc)
+            with busy_cursor():
+                self._compose_channels(assignment, dlg.align_channels())
             self._status.showMessage("Composed RGB image from files")
         except Exception as exc:
             QMessageBox.critical(self, "RGB Compose failed", str(exc))
+
+    def _compose_channels(self, assignment: dict[str, str], align: bool) -> None:
+        """Load, optionally align, and stack the channel files as a new image."""
+        channels: dict[str, np.ndarray] = {}
+        for name, path in assignment.items():
+            channels[name] = load_image(path).data[..., 0]
+        if len({arr.shape for arr in channels.values()}) != 1:
+            raise ValueError("All channel images must have identical dimensions.")
+        if align and len(channels) > 1:
+            reference_name = next(
+                name for name in _ALIGN_PRIORITY if name in channels
+            )
+            reference = channels[reference_name]
+            for name in list(channels.keys()):
+                if name != reference_name:
+                    channels[name] = align_channel(reference, channels[name])
+        if len(channels) == 2:
+            missing = ({"Red", "Green", "Blue"} - channels.keys()).pop()
+            name_a, name_b = channels.keys()
+            w_a, w_b = _LUMA_WEIGHTS[name_a], _LUMA_WEIGHTS[name_b]
+            calculated = (
+                w_a * channels[name_a] + w_b * channels[name_b]
+            ) / (w_a + w_b)
+            channels[missing] = calculated.astype(np.float32)
+        composed = np.stack(
+            [channels["Red"], channels["Green"], channels["Blue"]], axis=-1
+        ).astype(np.float32)
+        doc = ImageDocument(data=composed, is_grayscale=False, modified=True)
+        doc.pin_noise_context()
+        self._set_document(doc)
 
     def _run_align_rgb(self) -> None:
         if self._document is None:
@@ -1751,11 +1779,12 @@ class MainWindow(QMainWindow):
         progress.canceled.connect(cancel)
         loop = QEventLoop(self)
         worker.finished.connect(loop.quit)
-        progress.show()
-        worker.start()
-        loop.exec()
-        worker.wait()
-        progress.close()
+        with cancellable():
+            progress.show()
+            worker.start()
+            loop.exec()
+            worker.wait()
+            progress.close()
         progress.deleteLater()
         self._workflow_worker = None
         count = len(applied)
@@ -1828,15 +1857,16 @@ class MainWindow(QMainWindow):
             return
         if self._guard_filter_dialog("Undo", self._undo_action):
             return
-        result = self._undo.stack.undo(
-            self._document.data,
-            self._document.is_grayscale,
-        )
-        if result is None:
-            return
-        data, grayscale = result
-        self._document.set_data(data, grayscale=grayscale)
-        self._canvas.refresh()
+        with busy_cursor():
+            result = self._undo.stack.undo(
+                self._document.data,
+                self._document.is_grayscale,
+            )
+            if result is None:
+                return
+            data, grayscale = result
+            self._document.set_data(data, grayscale=grayscale)
+            self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
 
@@ -1845,15 +1875,16 @@ class MainWindow(QMainWindow):
             return
         if self._guard_filter_dialog("Redo", self._redo_action):
             return
-        result = self._undo.stack.redo(
-            self._document.data,
-            self._document.is_grayscale,
-        )
-        if result is None:
-            return
-        data, grayscale = result
-        self._document.set_data(data, grayscale=grayscale)
-        self._canvas.refresh()
+        with busy_cursor():
+            result = self._undo.stack.redo(
+                self._document.data,
+                self._document.is_grayscale,
+            )
+            if result is None:
+                return
+            data, grayscale = result
+            self._document.set_data(data, grayscale=grayscale)
+            self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
 
@@ -1886,19 +1917,21 @@ class MainWindow(QMainWindow):
         if new_w == self._document.width and new_h == self._document.height:
             return
         try:
-            result = scale_image(self._document.data, new_w, new_h)
+            with busy_cursor():
+                result = scale_image(self._document.data, new_w, new_h)
         except Exception as exc:
             QMessageBox.critical(self, "Scale Image", str(exc))
             return
-        self._undo.record(
-            self._document.data,
-            self._document.is_grayscale,
-            "Scale Image",
-            self._applied_operation("Scale Image", "scale_image", dlg.batch_params()),
-        )
-        self._remember_batch_params("scale_image", dlg.batch_params())
-        self._document.set_data(result)
-        self._canvas.refresh()
+        with busy_cursor():
+            self._undo.record(
+                self._document.data,
+                self._document.is_grayscale,
+                "Scale Image",
+                self._applied_operation("Scale Image", "scale_image", dlg.batch_params()),
+            )
+            self._remember_batch_params("scale_image", dlg.batch_params())
+            self._document.set_data(result)
+            self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
         self._status.showMessage(
@@ -1995,18 +2028,19 @@ class MainWindow(QMainWindow):
         if result is None:
             return
         flipped = dlg.flip_horizontal() or dlg.flip_vertical()
-        self._undo.record(
-            self._document.data,
-            self._document.is_grayscale,
-            "Rotate Image",
-            # Batch rotation has no flips, so a flipped result cannot be rebuilt.
-            self._applied_operation(
-                "Rotate Image", None if flipped else "rotate_image", dlg.batch_params(),
-            ),
-        )
-        self._remember_batch_params("rotate_image", dlg.batch_params())
-        self._document.set_data(result)
-        self._canvas.refresh()
+        with busy_cursor():
+            self._undo.record(
+                self._document.data,
+                self._document.is_grayscale,
+                "Rotate Image",
+                # Batch rotation has no flips, so a flipped result cannot be rebuilt.
+                self._applied_operation(
+                    "Rotate Image", None if flipped else "rotate_image", dlg.batch_params(),
+                ),
+            )
+            self._remember_batch_params("rotate_image", dlg.batch_params())
+            self._document.set_data(result)
+            self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
         self._status.showMessage(
@@ -2077,27 +2111,29 @@ class MainWindow(QMainWindow):
                     and rect.height == self._document.height
                 ):
                     try:
-                        result = crop_image(
-                            self._document.data,
-                            rect.x,
-                            rect.y,
-                            rect.width,
-                            rect.height,
-                        )
+                        with busy_cursor():
+                            result = crop_image(
+                                self._document.data,
+                                rect.x,
+                                rect.y,
+                                rect.width,
+                                rect.height,
+                            )
                     except Exception as exc:
                         QMessageBox.critical(self, "Crop/Expand Image", str(exc))
                         return
-                    self._undo.record(
-                        self._document.data,
-                        self._document.is_grayscale,
-                        "Crop/Expand Image",
-                        self._applied_operation(
-                            "Crop/Expand Image", "crop_image", dlg.batch_params(),
-                        ),
-                    )
-                    self._remember_batch_params("crop_image", dlg.batch_params())
-                    self._document.set_data(result)
-                    self._canvas.refresh()
+                    with busy_cursor():
+                        self._undo.record(
+                            self._document.data,
+                            self._document.is_grayscale,
+                            "Crop/Expand Image",
+                            self._applied_operation(
+                                "Crop/Expand Image", "crop_image", dlg.batch_params(),
+                            ),
+                        )
+                        self._remember_batch_params("crop_image", dlg.batch_params())
+                        self._document.set_data(result)
+                        self._canvas.refresh()
                     self._update_undo_actions()
                     self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
                     self._status.showMessage(

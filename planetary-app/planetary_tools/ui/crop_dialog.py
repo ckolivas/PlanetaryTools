@@ -24,6 +24,7 @@ from planetary_tools.core.crop import (
     offset_from_rect,
     rect_from_size_offset,
 )
+from planetary_tools.ui.busy import busy_cursor
 
 
 class CropImageDialog(QWidget):
@@ -236,12 +237,13 @@ class CropImageDialog(QWidget):
         )
 
     def _run_autocrop(self) -> None:
-        rect, found = autocrop_rect(
-            self._data,
-            self._is_grayscale,
-            border_px=self._border.value(),
-            min_brightness_pct=float(self._min_bright.value()),
-        )
+        with busy_cursor():
+            rect, found = autocrop_rect(
+                self._data,
+                self._is_grayscale,
+                border_px=self._border.value(),
+                min_brightness_pct=float(self._min_bright.value()),
+            )
         self._apply_rect(rect, emit=True)
         self._autocrop_result = self.crop_rect() if found else None
         if not found:

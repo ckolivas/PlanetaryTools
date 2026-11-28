@@ -54,6 +54,7 @@ from planetary_tools.filters.registry import (
     apply_filter,
     apply_filter_and_output_stats,
 )
+from planetary_tools.ui.busy import busy_cursor, cancellable
 from planetary_tools.ui.histogram import RgbHistogramWidget
 
 FilterFunc = Callable[[np.ndarray, bool], np.ndarray]
@@ -959,39 +960,41 @@ class WaveletSharpenDialog(_AutoSearchMixin, _FilterDialog):
 
         self._auto_running = True
         self.auto_apply.setEnabled(False)
-        try:
-            targets = {
-                "target_noise": self.target_noise.value(),
-                "target_contrast": self.target_contrast.value(),
-                "progress": progress,
-                "texture_scale": getattr(self, "_noise_texture_scale", None),
-                "chromatic": getattr(self, "_noise_chromatic", None),
-            }
-            if per_channel:
-                results = self._auto_wavelet_sharpen_channel_params(
-                    data, channel_started=channel_started, **targets,
-                )
-                amounts = [(r.fine, r.medium, r.coarse, r.chunky) for r in results]
-                # The spins show green, the channel that dominates luminance.
-                self._set_amount_spins(*amounts[1])
-                self._set_auto_selected(True)
-                self._channel_results = amounts
-            else:
-                result = self._auto_wavelet_sharpen_params(
-                    data, is_grayscale, luminance=self.luminance.isChecked(), **targets,
-                )
-                self._set_amount_spins(
-                    result.fine, result.medium, result.coarse, result.chunky
-                )
-                self._set_auto_selected(True)
-                self._channel_results = None
-        except _Cancelled:
-            self._set_amount_spins(*prior)
-        finally:
-            self._auto_running = False
-            self.auto_apply.setEnabled(True)
-            progress_dlg.close()
-            self._show_channel_results()
+        # The progress window offers Cancel, so no hourglass.
+        with cancellable():
+            try:
+                targets = {
+                    "target_noise": self.target_noise.value(),
+                    "target_contrast": self.target_contrast.value(),
+                    "progress": progress,
+                    "texture_scale": getattr(self, "_noise_texture_scale", None),
+                    "chromatic": getattr(self, "_noise_chromatic", None),
+                }
+                if per_channel:
+                    results = self._auto_wavelet_sharpen_channel_params(
+                        data, channel_started=channel_started, **targets,
+                    )
+                    amounts = [(r.fine, r.medium, r.coarse, r.chunky) for r in results]
+                    # The spins show green, the channel that dominates luminance.
+                    self._set_amount_spins(*amounts[1])
+                    self._set_auto_selected(True)
+                    self._channel_results = amounts
+                else:
+                    result = self._auto_wavelet_sharpen_params(
+                        data, is_grayscale, luminance=self.luminance.isChecked(), **targets,
+                    )
+                    self._set_amount_spins(
+                        result.fine, result.medium, result.coarse, result.chunky
+                    )
+                    self._set_auto_selected(True)
+                    self._channel_results = None
+            except _Cancelled:
+                self._set_amount_spins(*prior)
+            finally:
+                self._auto_running = False
+                self.auto_apply.setEnabled(True)
+                progress_dlg.close()
+                self._show_channel_results()
         # A load's caller updates the preview itself.
         if not loaded:
             self.params_changed.emit()
@@ -1291,12 +1294,13 @@ class MoonEnhanceDialog(_FilterDialog):
         else:
             gray = bool(getattr(self, "_input_is_grayscale", False))
             params = self.get_params()
-            found = locate_selected_moon(
-                data, gray, cx, cy, search,
-                sensitivity=params["sensitivity"],
-                planet_margin=params["planet_margin"],
-                max_moons=int(params["max_moons"]),
-            )
+            with busy_cursor():
+                found = locate_selected_moon(
+                    data, gray, cx, cy, search,
+                    sensitivity=params["sensitivity"],
+                    planet_margin=params["planet_margin"],
+                    max_moons=int(params["max_moons"]),
+                )
             if found is None:
                 self._update_select_hint("No moon found there. Click closer to "
                                          "it, or drag a box around it.")
@@ -1552,37 +1556,39 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
 
         self._auto_running = True
         self.auto_apply.setEnabled(False)
-        try:
-            targets = {
-                "target_noise": self.target_noise.value(),
-                "target_contrast": self.target_contrast.value(),
-                "adaptive": self.adaptive.isChecked(),
-                "progress": progress,
-                "texture_scale": getattr(self, "_noise_texture_scale", None),
-                "chromatic": getattr(self, "_noise_chromatic", None),
-            }
-            if per_channel:
-                results = self._auto_adaptive_deconv_channel_params(
-                    data, channel_started=channel_started, **targets,
-                )
-                # The spin shows green, the channel that dominates luminance.
-                self._set_amount_spin(results[1].amount)
-                self._set_auto_selected(True)
-                self._channel_results = [r.amount for r in results]
-            else:
-                result = self._auto_adaptive_deconv_params(
-                    data, is_grayscale, luminance=self.luminance.isChecked(), **targets,
-                )
-                self._set_amount_spin(result.amount)
-                self._set_auto_selected(True)
-                self._channel_results = None
-        except _Cancelled:
-            self._set_amount_spin(prior)
-        finally:
-            self._auto_running = False
-            self.auto_apply.setEnabled(True)
-            progress_dlg.close()
-            self._show_channel_results()
+        # The progress window offers Cancel, so no hourglass.
+        with cancellable():
+            try:
+                targets = {
+                    "target_noise": self.target_noise.value(),
+                    "target_contrast": self.target_contrast.value(),
+                    "adaptive": self.adaptive.isChecked(),
+                    "progress": progress,
+                    "texture_scale": getattr(self, "_noise_texture_scale", None),
+                    "chromatic": getattr(self, "_noise_chromatic", None),
+                }
+                if per_channel:
+                    results = self._auto_adaptive_deconv_channel_params(
+                        data, channel_started=channel_started, **targets,
+                    )
+                    # The spin shows green, the channel that dominates luminance.
+                    self._set_amount_spin(results[1].amount)
+                    self._set_auto_selected(True)
+                    self._channel_results = [r.amount for r in results]
+                else:
+                    result = self._auto_adaptive_deconv_params(
+                        data, is_grayscale, luminance=self.luminance.isChecked(), **targets,
+                    )
+                    self._set_amount_spin(result.amount)
+                    self._set_auto_selected(True)
+                    self._channel_results = None
+            except _Cancelled:
+                self._set_amount_spin(prior)
+            finally:
+                self._auto_running = False
+                self.auto_apply.setEnabled(True)
+                progress_dlg.close()
+                self._show_channel_results()
         # A load's caller updates the preview itself.
         if not loaded:
             self.params_changed.emit()
@@ -2066,10 +2072,11 @@ class LevelsDialog(_FilterDialog):
         if self._input_data is None:
             return
         self._store_spins_in_channel(self._editing_channel)
-        self._channel_params = auto_balance_levels(
-            self._input_data,
-            is_grayscale=self._is_grayscale,
-        )
+        with busy_cursor():
+            self._channel_params = auto_balance_levels(
+                self._input_data,
+                is_grayscale=self._is_grayscale,
+            )
         self._load_channel_into_spins(self._editing_channel)
         self._notify_params_changed(immediate=True)
 

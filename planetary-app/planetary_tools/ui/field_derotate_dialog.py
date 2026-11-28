@@ -39,6 +39,7 @@ from planetary_tools.core.field_derotate import (
     plan_output_paths,
 )
 from planetary_tools.io.loader import load_image, supported_extensions
+from planetary_tools.ui.busy import BusyState
 from planetary_tools.ui.file_dialog import QFileDialog
 from planetary_tools.ui.file_drop import ImageDropTarget, FileDropTable
 from planetary_tools.ui.file_filters import image_file_filters
@@ -165,6 +166,7 @@ class FieldDerotateDialog(QDialog):
         self._rows: list[_Row] = []
         self._ref_index = 0
         self._worker: QThread | None = None
+        self._running_cursor = BusyState()
         self._estimated = False
 
         root = QVBoxLayout(self)
@@ -516,6 +518,8 @@ class FieldDerotateDialog(QDialog):
             self._table.setItem(i, _COL_STATUS, st)
 
     def _set_running(self, running: bool) -> None:
+        # Estimating and running have no cancel, so the hourglass shows until it ends.
+        self._running_cursor.set(running)
         self._derotate.setEnabled(not running)
         self._max_angle.setEnabled(not running and self._derotate.isChecked())
         self._mask_enabled.setEnabled(not running)
@@ -644,3 +648,5 @@ class FieldDerotateDialog(QDialog):
             event.ignore()
             return
         super().closeEvent(event)
+        # Closed with no run in progress: no hourglass may outlast it.
+        self._running_cursor.set(False)

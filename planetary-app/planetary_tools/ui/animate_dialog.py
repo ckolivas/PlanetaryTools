@@ -40,6 +40,7 @@ from planetary_tools.core.animation_interpolation import (
     build_timeline, filename_timestamp, rounded_timestamp,
 )
 from planetary_tools.io.loader import supported_extensions
+from planetary_tools.ui.busy import BusyState
 from planetary_tools.ui.file_dialog import QFileDialog
 from planetary_tools.ui.file_drop import ImageDropTarget, FileDropTable
 from planetary_tools.ui.file_filters import image_file_filters
@@ -119,6 +120,7 @@ class AnimateDialog(QDialog):
         self.setMinimumWidth(560)
         self._paths: list[Path] = []
         self._worker: QThread | None = None
+        self._running_cursor = BusyState()
         self._auto_output = True
 
         root = QVBoxLayout(self)
@@ -516,6 +518,8 @@ class AnimateDialog(QDialog):
         self._output.setText(str(out))
 
     def _set_running(self, running: bool) -> None:
+        # The run has no cancel, so the hourglass shows until it ends.
+        self._running_cursor.set(running)
         self._run_btn.setEnabled(not running)
         self._progress.setVisible(running)
         self._motion_interpolation.setEnabled(not running)
@@ -604,6 +608,8 @@ class AnimateDialog(QDialog):
             event.ignore()
             return
         super().closeEvent(event)
+        # Closed with no run in progress: no hourglass may outlast it.
+        self._running_cursor.set(False)
 
     def reject(self) -> None:
         # The Close button and Escape bypass closeEvent on a QDialog.
