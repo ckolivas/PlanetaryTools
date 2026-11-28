@@ -6,14 +6,22 @@ as a background thread). The hourglass shows while any work is marked,
 except when a cancel option is on screen: a progress dialog with Cancel
 marks itself with :func:`cancellable`, and a modal dialog opened while
 busy, such as an error message or a question, suspends it until it closes.
+
+Slow work runs through :func:`run_waiting`, which keeps the window handling
+window-system events meanwhile. Without that, on Wayland, work started from
+a menu or dialog shows no hourglass: the compositor tells PT the pointer is
+back over the main window only through an event, which the work would hold
+up until it ended.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import threading
+from typing import Any, TypeVar
 
-from PyQt6.QtCore import QEvent, QObject, Qt
+from PyQt6.QtCore import QEvent, QEventLoop, QObject, Qt, QThread
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QApplication, QDialog
 
@@ -54,11 +62,11 @@ class _BusyCursor(QObject):
         want = bool(self.depth) and not self.cancellable and not self.prompts
         if want == self.shown:
             return
+        self.shown = want
         if want:
             QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         else:
             QApplication.restoreOverrideCursor()
-        self.shown = want
 
 
 _cursor = _BusyCursor()
@@ -95,6 +103,47 @@ def cancellable() -> Iterator[None]:
     finally:
         _cursor.cancellable = max(0, _cursor.cancellable - 1)
         _cursor.update()
+
+
+_T = TypeVar("_T")
+_waiting = False
+
+
+def run_waiting(fn: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+    """Run ``fn`` with the hourglass, and return its result or raise its error.
+
+    ``fn`` runs on a worker thread while the GUI thread handles window-system
+    events, so the hourglass reaches the screen and the window repaints.
+    Clicks and keys stay queued until ``fn`` returns. ``fn`` must not touch
+    widgets. Nested calls, and calls off the GUI thread, run ``fn`` directly.
+    """
+    global _waiting
+    app = QApplication.instance()
+    with busy_cursor():
+        if _waiting or app is None or QThread.currentThread() is not app.thread():
+            return fn(*args, **kwargs)
+        outcome: list[tuple[bool, Any]] = []
+        done = threading.Event()
+
+        def work() -> None:
+            try:
+                outcome.append((True, fn(*args, **kwargs)))
+            except BaseException as exc:  # Re-raised on the GUI thread.
+                outcome.append((False, exc))
+            finally:
+                done.set()
+
+        _waiting = True
+        try:
+            threading.Thread(target=work, name="PT busy work", daemon=True).start()
+            while not done.wait(0.01):
+                app.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        finally:
+            _waiting = False
+        ok, value = outcome[0]
+        if ok:
+            return value
+        raise value
 
 
 def cursor_is_busy() -> bool:

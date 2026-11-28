@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from planetary_tools.core.document import ImageDocument
+from planetary_tools.ui.busy import run_waiting
 
 ZOOM_LEVELS = [0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00, 8.00]
 
@@ -423,7 +424,7 @@ class ImageCanvas(QGraphicsView):
     def refresh(self) -> None:
         if self._document is None:
             return
-        self.show_rgb_uint8(self._document.to_display_rgb())
+        self.show_rgb_uint8(run_waiting(self._document.to_display_rgb))
 
     def show_rgb_uint8(self, rgb) -> None:
         """Display an 8-bit sRGB RGB888 array without changing the document."""

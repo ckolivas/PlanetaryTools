@@ -10,7 +10,7 @@ from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from planetary_tools.core.colour import linear_to_srgb, rgb_to_oklab_L
 from planetary_tools.filters.registry import FilterOutputStats
-from planetary_tools.ui.busy import busy_cursor
+from planetary_tools.ui.busy import busy_cursor, run_waiting
 
 
 @dataclass
@@ -193,7 +193,8 @@ class PreviewController(QObject):
                     if generation == self._generation:
                         evaluation = completed
                 if evaluation is None:
-                    evaluation = _evaluate(self._filter_func, self._original, self._is_grayscale)
+                    evaluation = run_waiting(
+                        _evaluate, self._filter_func, self._original, self._is_grayscale)
                 result = evaluation.data
             return result
         finally:

@@ -12,7 +12,9 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from planetary_tools.core.document import ImageDocument
 from planetary_tools.ui import busy
-from planetary_tools.ui.busy import BusyState, busy_cursor, cancellable, cursor_is_busy
+from planetary_tools.ui.busy import (
+    BusyState, busy_cursor, cancellable, cursor_is_busy, run_waiting,
+)
 from planetary_tools.ui.dialogs import WaveletSharpenDialog
 from planetary_tools.ui.main_window import MainWindow
 
@@ -72,6 +74,34 @@ class BusyCursorTests(unittest.TestCase):
             window.show()
             self.assertTrue(cursor_is_busy())
             window.close()
+
+    def test_run_waiting_works_off_the_gui_thread_while_events_run(self):
+        import threading
+        import time
+        ticks = []
+        timer = QTimer()
+        timer.timeout.connect(lambda: ticks.append(cursor_is_busy()))
+        timer.start(5)
+        self.addCleanup(timer.stop)
+
+        def work(a, b=0):
+            time.sleep(.1)
+            return threading.current_thread() is threading.main_thread(), a + b
+        self.assertEqual(run_waiting(work, 2, b=3), (False, 5))
+        # The window kept handling events, under the hourglass.
+        self.assertTrue(ticks)
+        self.assertTrue(all(ticks))
+        timer.stop()
+        with self.assertRaisesRegex(OSError, 'unreadable'):
+            run_waiting(lambda: (_ for _ in ()).throw(OSError('unreadable')))
+
+    def test_nested_run_waiting_runs_directly(self):
+        import threading
+
+        def inner():
+            return threading.current_thread().name
+        name = run_waiting(lambda: run_waiting(inner))
+        self.assertEqual(name, 'PT busy work')
 
     def test_busy_state_counts_once(self):
         state = BusyState()

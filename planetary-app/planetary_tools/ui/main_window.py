@@ -57,7 +57,7 @@ from planetary_tools.io.loader import (
 )
 from planetary_tools.filters.registry import FILTERS
 from planetary_tools.ui.batch_dialog import BatchDialog
-from planetary_tools.ui.busy import BusyState, busy_cursor, cancellable
+from planetary_tools.ui.busy import BusyState, busy_cursor, cancellable, run_waiting
 from planetary_tools.ui.clipboard import (
     document_from_qimage, image_file_from_mime, qimage_from_document,
 )
@@ -117,6 +117,34 @@ _LUMA_WEIGHTS = {"Red": 0.299, "Green": 0.587, "Blue": 0.114}
 
 # Preferred reference channel order when aligning compose-from-files channels.
 _ALIGN_PRIORITY = ("Green", "Red", "Blue")
+
+
+def _compose_channels(assignment: dict[str, str], align: bool) -> np.ndarray:
+    """Load, optionally align, and stack the channel files as one RGB image."""
+    channels: dict[str, np.ndarray] = {}
+    for name, path in assignment.items():
+        channels[name] = load_image(path).data[..., 0]
+    if len({arr.shape for arr in channels.values()}) != 1:
+        raise ValueError("All channel images must have identical dimensions.")
+    if align and len(channels) > 1:
+        reference_name = next(
+            name for name in _ALIGN_PRIORITY if name in channels
+        )
+        reference = channels[reference_name]
+        for name in list(channels.keys()):
+            if name != reference_name:
+                channels[name] = align_channel(reference, channels[name])
+    if len(channels) == 2:
+        missing = ({"Red", "Green", "Blue"} - channels.keys()).pop()
+        name_a, name_b = channels.keys()
+        w_a, w_b = _LUMA_WEIGHTS[name_a], _LUMA_WEIGHTS[name_b]
+        calculated = (
+            w_a * channels[name_a] + w_b * channels[name_b]
+        ) / (w_a + w_b)
+        channels[missing] = calculated.astype(np.float32)
+    return np.stack(
+        [channels["Red"], channels["Green"], channels["Blue"]], axis=-1
+    ).astype(np.float32)
 
 
 class _WorkflowWorker(QThread):
@@ -915,8 +943,7 @@ class MainWindow(QMainWindow):
     def _write_document(self, path: str, bit_depth: int | None = None) -> None:
         if self._document is None:
             return
-        with busy_cursor():
-            save_image(self._document, path, bit_depth=bit_depth)
+        run_waiting(save_image, self._document, path, bit_depth=bit_depth)
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
         message = f"Saved {path}"
         if self._save_workflow_act.isChecked():
@@ -989,13 +1016,17 @@ class MainWindow(QMainWindow):
             "before opening another file"
         ):
             return False
-        try:
-            with busy_cursor():
-                doc = load_image(path)
-        except Exception as exc:
-            QMessageBox.critical(self, "Open failed", str(exc))
+        error = None
+        with busy_cursor():  # One hourglass through loading and display.
+            try:
+                doc = run_waiting(load_image, path)
+            except Exception as exc:
+                error = exc
+            else:
+                self._set_document(doc)
+        if error is not None:
+            QMessageBox.critical(self, "Open failed", str(error))
             return False
-        self._set_document(doc)
         add_recent(path)
         return True
 
@@ -1483,8 +1514,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            with busy_cursor():
-                sec_doc = load_image(path)
+            sec_doc = run_waiting(load_image, path)
         except Exception as exc:
             QMessageBox.critical(self, "Load failed", str(exc))
             return
@@ -1591,10 +1621,12 @@ class MainWindow(QMainWindow):
             if reply != QMessageBox.StandardButton.Yes:
                 return
         try:
-            with busy_cursor():
+            data = self._document.data
+
+            def save_channels() -> None:
                 for name, idx in (("red", 0), ("green", 1), ("blue", 2)):
-                    save_channel(self._document.data[..., idx], out_paths[name],
-                                 bit_depth=bit_depth)
+                    save_channel(data[..., idx], out_paths[name], bit_depth=bit_depth)
+            run_waiting(save_channels)
             remember_save_path(base)
             self._status.showMessage(f"Saved RGB channels to {base.parent}")
         except Exception as exc:
@@ -1644,41 +1676,14 @@ class MainWindow(QMainWindow):
             return
         assignment = dlg.channel_assignment()
         try:
-            with busy_cursor():
-                self._compose_channels(assignment, dlg.align_channels())
+            with busy_cursor():  # One hourglass through loading and display.
+                composed = run_waiting(_compose_channels, assignment, dlg.align_channels())
+                doc = ImageDocument(data=composed, is_grayscale=False, modified=True)
+                doc.pin_noise_context()
+                self._set_document(doc)
             self._status.showMessage("Composed RGB image from files")
         except Exception as exc:
             QMessageBox.critical(self, "RGB Compose failed", str(exc))
-
-    def _compose_channels(self, assignment: dict[str, str], align: bool) -> None:
-        """Load, optionally align, and stack the channel files as a new image."""
-        channels: dict[str, np.ndarray] = {}
-        for name, path in assignment.items():
-            channels[name] = load_image(path).data[..., 0]
-        if len({arr.shape for arr in channels.values()}) != 1:
-            raise ValueError("All channel images must have identical dimensions.")
-        if align and len(channels) > 1:
-            reference_name = next(
-                name for name in _ALIGN_PRIORITY if name in channels
-            )
-            reference = channels[reference_name]
-            for name in list(channels.keys()):
-                if name != reference_name:
-                    channels[name] = align_channel(reference, channels[name])
-        if len(channels) == 2:
-            missing = ({"Red", "Green", "Blue"} - channels.keys()).pop()
-            name_a, name_b = channels.keys()
-            w_a, w_b = _LUMA_WEIGHTS[name_a], _LUMA_WEIGHTS[name_b]
-            calculated = (
-                w_a * channels[name_a] + w_b * channels[name_b]
-            ) / (w_a + w_b)
-            channels[missing] = calculated.astype(np.float32)
-        composed = np.stack(
-            [channels["Red"], channels["Green"], channels["Blue"]], axis=-1
-        ).astype(np.float32)
-        doc = ImageDocument(data=composed, is_grayscale=False, modified=True)
-        doc.pin_noise_context()
-        self._set_document(doc)
 
     def _run_align_rgb(self) -> None:
         if self._document is None:
@@ -1916,22 +1921,17 @@ class MainWindow(QMainWindow):
         new_w, new_h = dlg.output_size()
         if new_w == self._document.width and new_h == self._document.height:
             return
-        try:
-            with busy_cursor():
-                result = scale_image(self._document.data, new_w, new_h)
-        except Exception as exc:
-            QMessageBox.critical(self, "Scale Image", str(exc))
+        error = None
+        with busy_cursor():  # One hourglass through scaling and display.
+            try:
+                result = run_waiting(scale_image, self._document.data, new_w, new_h)
+            except Exception as exc:
+                error = exc
+            else:
+                self._apply_scaled(result, dlg)
+        if error is not None:
+            QMessageBox.critical(self, "Scale Image", str(error))
             return
-        with busy_cursor():
-            self._undo.record(
-                self._document.data,
-                self._document.is_grayscale,
-                "Scale Image",
-                self._applied_operation("Scale Image", "scale_image", dlg.batch_params()),
-            )
-            self._remember_batch_params("scale_image", dlg.batch_params())
-            self._document.set_data(result)
-            self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
         self._status.showMessage(
@@ -1939,6 +1939,17 @@ class MainWindow(QMainWindow):
             f"{'Greyscale' if self._document.is_grayscale else 'RGB'}  "
             f"32-bit float linear"
         )
+
+    def _apply_scaled(self, result: np.ndarray, dlg: ScaleImageDialog) -> None:
+        self._undo.record(
+            self._document.data,
+            self._document.is_grayscale,
+            "Scale Image",
+            self._applied_operation("Scale Image", "scale_image", dlg.batch_params()),
+        )
+        self._remember_batch_params("scale_image", dlg.batch_params())
+        self._document.set_data(result)
+        self._canvas.refresh()
 
     def _run_caption(self) -> None:
         if self._document is None:
@@ -2176,5 +2187,7 @@ def run_app(argv: list[str] | None = None) -> int:
     QTimer.singleShot(0, _close_splash)
     QTimer.singleShot(0, window.check_for_updates_at_startup)
     if len(argv) > 1 and not argv[1].startswith("-"):
-        window._open_path(argv[1])
+        # Once the window is up, so a slow load shows it with the hourglass.
+        path = argv[1]
+        QTimer.singleShot(0, lambda: window._open_path(path))
     return app.exec()
