@@ -299,6 +299,10 @@ Increase contrast in detail at several spatial scales. Fine affects the smallest
 3. For a calculated starting point, set Target noise and Target contrast, then press Auto. Compare the result with preview off. Auto stays pressed until you change a slider, option or target, or click Auto again to release it and keep its amounts; accepted while pressed, it is remembered as Auto, so batch steps from Last values or Current workflow search each image.
 4. Check the limb, rings and small bright features before accepting. Follow with denoising if sharpening has amplified noise.
 
+### How Auto chooses amounts
+
+Each slider adds both contrast and noise, and the finer the slider, the more noise it adds for the same contrast. Auto therefore uses the finest sharpening that can reach both targets. If Fine alone reaches Target contrast within Target noise, Auto uses Fine alone; the noise then stays below its target, because no slider adds more noise for that contrast. Otherwise Auto finds the first coarser slider that reaches Target contrast within Target noise on its own, then mixes it with the next finer slider, using as much of the finer one as Target noise allows. The result meets both targets together, as nearly as the sliders' 0.1 steps allow, usually with two neighbouring sliders. If no slider reaches Target contrast within Target noise, Auto raises Chunky to Target noise. An image already noisier than Target noise is left unsharpened.
+
 ### Auto: Each RGB channel
 
 On a colour image, tick Each RGB channel before pressing Auto to search red, green and blue separately. Each channel is sharpened until it reaches the targets on its own, so a softer or noisier channel gets its own amounts. This suits channels that differ in sharpness, such as RGB composed from filtered captures. Because every channel is held to the noise target, the combined image is usually less noisy than with a shared search at the same contrast. The search takes a little longer than a shared search. The progress window names each channel as it is searched.
