@@ -14,6 +14,7 @@ from planetary_tools.core.noise import (
     is_chromatic,
 )
 from planetary_tools.core.colour import linear_luminance
+from planetary_tools.core.search import largest_within
 from planetary_tools.filters.wavelet import (
     SHARPEN_SCALES,
     _UNSHARP_STD,
@@ -158,59 +159,6 @@ class _SharpenTrialEngine:
         return n, c
 
 
-def _largest_within(
-    f: Callable[[int], float],
-    lo: int,
-    hi: int,
-    *,
-    lo_value: float | None = None,
-    hi_value: float | None = None,
-    slope: float | None = None,
-    guess: float | None = None,
-) -> int:
-    """Largest whole step ``x`` in ``[lo, hi]`` with ``f(x) <= 0``.
-
-    ``f`` rises with ``x``; ``lo`` is taken as feasible. ``hi_value`` given
-    means ``hi`` is known to be infeasible; without it ``hi`` is only the
-    upper limit, and is returned if it proves feasible. Each trial is placed
-    by interpolating between the bracket ends, or, with one end known, by
-    following ``slope`` from it, so a near-linear ``f`` takes two or three
-    trials. Illinois weighting keeps a curved ``f`` from holding one end.
-    """
-    top = hi if hi_value is not None else hi + 1
-    last = None if lo_value is None else (lo, lo_value)
-    kept = 0  # +n: lo kept n times running, -n: the top end kept
-    while top - lo > 1:
-        if guess is not None:
-            x = guess
-            guess = None
-        elif lo_value is not None and hi_value is not None:
-            w_lo = lo_value * (0.5 if kept >= 2 else 1.0)
-            w_hi = hi_value * (0.5 if kept <= -2 else 1.0)
-            x = lo + (top - lo) * (-w_lo) / max(w_hi - w_lo, _EPS)
-        elif lo_value is not None and slope is not None:
-            # Aim slightly past the root, so the next trial brackets it.
-            x = lo + 1.1 * (-lo_value) / slope + 1.0
-        elif hi_value is not None and slope is not None:
-            x = top - hi_value / slope
-        else:
-            x = 2 * lo + 1
-        x = int(min(top - 1, max(lo + 1, np.floor(x + 0.5))))
-        value = float(f(x))
-        if last is not None and x != last[0]:
-            step_slope = (value - last[1]) / (x - last[0])
-            if step_slope > _EPS:
-                slope = step_slope
-        last = (x, value)
-        if value <= 0.0:
-            lo, lo_value = x, value
-            kept = min(kept, 0) - 1
-        else:
-            top, hi_value = x, value
-            kept = max(kept, 0) + 1
-    return lo
-
-
 def auto_wavelet_sharpen_params(
     data: np.ndarray,
     is_grayscale: bool,
@@ -340,7 +288,7 @@ def auto_wavelet_sharpen_params(
     alone: list[int] = []
     for level in range(SHARPEN_SCALES):
         guess = 10.0 if not alone or alone[-1] == 0 else 0.5 * alone[-1]
-        amount = _largest_within(
+        amount = largest_within(
             lambda s, k=level: over_contrast(measure(level_steps(k, s))[1]),
             0, limit, lo_value=over_contrast(base_contrast), guess=guess,
         )
@@ -352,7 +300,7 @@ def auto_wavelet_sharpen_params(
     else:
         # 4: no level reaches the contrast target within the noise target.
         chunky = SHARPEN_SCALES - 1
-        _largest_within(
+        largest_within(
             lambda s: over_noise(measure(level_steps(chunky, s))[0]),
             0, alone[chunky], lo_value=over_noise(base_noise),
             hi_value=over_noise(measure(level_steps(chunky, alone[chunky]))[0]),
@@ -377,13 +325,13 @@ def auto_wavelet_sharpen_params(
             above = min(k for k in mixes if k > a)
             t = (a - below) / (above - below)
             guess = mixes[below] + t * (mixes[above] - mixes[below])
-            mixes[a] = _largest_within(
+            mixes[a] = largest_within(
                 lambda s: over_contrast(measure(pair_steps(finer, a, s))[1]),
                 0, limit, slope=target_contrast / max(alone[coarser], 1), guess=guess,
             )
         return mixes[a]
 
-    _largest_within(
+    largest_within(
         lambda s: over_noise(measure(pair_steps(finer, s, mix(s)))[0]),
         0, alone[finer],
         lo_value=over_noise(measure(level_steps(coarser, alone[coarser]))[0]),

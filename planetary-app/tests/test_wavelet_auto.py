@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from planetary_tools.filters.wavelet_auto import _largest_within, auto_wavelet_sharpen_params
+from planetary_tools.core.search import largest_within
+from planetary_tools.filters.wavelet_auto import auto_wavelet_sharpen_params
 
 
 def planet(size=160, seed=5):
@@ -75,14 +76,14 @@ class WaveletAutoTests(unittest.TestCase):
                 def counted(x, f=f):
                     calls.append(x)
                     return f(x)
-                found = _largest_within(counted, 0, 3000, lo_value=f(0), guess=10)
+                found = largest_within(counted, 0, 3000, lo_value=f(0), guess=10)
                 self.assertEqual(found, root)
                 self.assertLessEqual(len(calls), 9)
                 self.assertLessEqual(len(calls), len(set(calls)))
         # A feasible upper limit is returned as it is.
-        self.assertEqual(_largest_within(lambda x: -1.0, 0, 50, lo_value=-1.0, guess=10), 50)
+        self.assertEqual(largest_within(lambda x: -1.0, 0, 50, lo_value=-1.0, guess=10), 50)
         # Both ends known: the search stays inside them.
-        found = _largest_within(lambda x: x - 12.5, 3, 30, lo_value=-9.5, hi_value=17.5)
+        found = largest_within(lambda x: x - 12.5, 3, 30, lo_value=-9.5, hi_value=17.5)
         self.assertEqual(found, 12)
 
 
