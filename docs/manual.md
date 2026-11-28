@@ -444,6 +444,8 @@ Find and brighten compact moons outside the planet and ring protection area whil
 
 Max moons keeps at most this many detections, strongest first; it starts at 4. Limit it to the number of moons you expect in the frame rather than leaving it high: any extra detections are noise, hot pixels or glow and will be brightened as if they were moons. Confirm which moons are present before choosing the number, using a tool such as WinJUPOS for the capture time, or press Enhance to show faint moons on the image. If a real moon is missing while Max moons matches the expected count, a stronger false detection may have displaced it; select the moon, raise Sensitivity or adjust the planet margin.
 
+<a id="enhance-view"></a>
+
 ### Enhance
 
 Enhance shows the canvas in grey as OKLab lightness, the same view as an OKLab luminance image from Extract Components. Lightness is close to a cube root of linear light, so moons far too faint to see in the normal view stand out from the sky. It shows the preview when Preview on canvas is ticked, otherwise the original. It only changes the display, and it takes turns with Show difference.
@@ -901,7 +903,7 @@ Apply the correction to the raw stacked image, straight from the stacker, with a
 ### How to use
 
 1. Open the raw stack, with at least one small moon in the frame; see What it needs above.
-2. The suitable moons are chosen automatically and circled. Click moons on the image to enable or disable them; see Choosing moons below. Shift-drag pans the image. The panel shows the moons' measured size, elongation and angle, the strength of each aberration, and the moon before and after correction.
+2. The suitable moons are chosen automatically and circled. Click moons on the image to enable or disable them; see Choosing moons below. Press Enhance to show faint moons. Shift-drag pans the image. The panel shows the moons' measured size, elongation and angle, the strength of each aberration, and the moon before and after correction.
 3. Leave Coma/collimation and Trefoil ticked to correct everything measured, or untick either you do not want corrected. Correcting an aberration measured below 5% is not recommended: at that strength it is hard to tell from noise and the moons' own shape, correcting it gains little, and it introduces other artefacts such as ringing.
 4. Leave Protect background on, so the sky's noise is left alone.
 5. Compare the limb and ring edges with Show difference, then sharpen as usual; Wavelet Sharpen Auto chooses suitable, usually lower, amounts for the corrected image.
@@ -910,7 +912,7 @@ Apply the correction to the raw stacked image, straight from the stacker, with a
 
 The panel starts by combining every suitable moon: bright, compact, away from other moons, not clipped and away from the planet's glow. Combining moons measures the blur with more signal. A moon on the planet's glow is measured unreliably and its correction can leave rings around the planet, so enable one only if no other moon is available. A resolved disc such as Titan, or Jupiter's large moons, is larger than the blur and would give a wrong correction; the automatic choice avoids it when smaller moons are present, or weights it least.
 
-Click a circled moon to disable it, or any other moon to enable it; the enabled moons are measured and combined with equal weight. A click finds a moon as Moon Enhance's Select does: the strongest moon-sized source within about 20 pixels, passing over the planet, ring glow and noise; a faint moon on strong glow is found when clicked squarely. Any moon chosen automatically can always be enabled. If moons are close together, drag a box around the one you want. If nothing is found there, the panel says so. To return to the automatic choice, close the panel and open it again.
+Click a circled moon to disable it, or any other moon to enable it; the enabled moons are measured and combined with equal weight. Enhance, beside Show difference, shows the image as OKLab lightness, as in [Moon Enhance](#enhance-view), so faint moons stand out from the sky. A click finds a moon as Moon Enhance's Select does: the strongest moon-sized source within about 20 pixels, passing over the planet, ring glow and noise; a faint moon on strong glow is found when clicked squarely. Any moon chosen automatically can always be enabled. If moons are close together, drag a box around the one you want. If nothing is found there, the panel says so. To return to the automatic choice, close the panel and open it again.
 
 ### Aberrations that vary across the field
 

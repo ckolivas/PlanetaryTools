@@ -90,7 +90,8 @@ class OpticalCorrectionDialog(_FilterDialog):
             "such as Titan is avoided) and warns when they disagree, as "
             "off-axis coma does. Click moons on the image to enable or "
             "disable them; drag a box around a moon among others; Shift-drag "
-            "pans. Use it on the unsharpened stack, then "
+            "pans. Enhance shows OKLab lightness so faint moons stand out. "
+            "Use it on the unsharpened stack, then "
             "sharpen as usual (Wavelet Auto picks suitable amounts); always "
             "before Moon Enhance, denoise or clamping, which change the "
             "moons' shape. In a batch, the moons are chosen again in every "
@@ -109,6 +110,8 @@ class OpticalCorrectionDialog(_FilterDialog):
         self._set_pick_hint()
         self.pick_hint.setWordWrap(True)
         self._form.addRow(self.pick_hint)
+        # Placed beside Show difference, the view it takes turns with.
+        self._make_enhance_button()
 
         self.moon_info = QLabel("Moon —")
         self.moon_info.setWordWrap(True)

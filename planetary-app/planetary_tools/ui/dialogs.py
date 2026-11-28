@@ -219,6 +219,8 @@ class _FilterDialog(QWidget):
         # hand edit (applying a preset, toggling preview), so the preset
         # combo is not switched to (None).
         self._suppress_preset_dirty = False
+        # Made by _make_enhance_button() for tools that look for faint moons.
+        self.enhance: QPushButton | None = None
 
         root = QVBoxLayout(self)
 
@@ -332,7 +334,21 @@ class _FilterDialog(QWidget):
             self.show_difference.setEnabled(self.preview.isChecked())
             self.preview.toggled.connect(self.show_difference.setEnabled)
             self.show_difference.toggled.connect(self.difference_toggled.emit)
-            self._form.addRow(self.show_difference)
+            if self.enhance is not None and self.enhance.parent() is None:
+                # An Enhance the tool did not place goes beside this view.
+                views = QWidget()
+                views_layout = QHBoxLayout(views)
+                views_layout.setContentsMargins(0, 0, 0, 0)
+                views_layout.addWidget(self.show_difference)
+                views_layout.addStretch(1)
+                views_layout.addWidget(self.enhance)
+                self._form.addRow(views)
+            else:
+                self._form.addRow(self.show_difference)
+            if self.enhance is not None:
+                # Enhance and Show difference are two views of the preview;
+                # one at a time.
+                self.show_difference.toggled.connect(self._on_difference_toggled)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -374,7 +390,32 @@ class _FilterDialog(QWidget):
 
     def luminance_view_shown(self) -> bool:
         """True when the canvas should show the preview's OKLab L."""
-        return False
+        return self.enhance is not None and self.enhance.isChecked()
+
+    def _make_enhance_button(self) -> QPushButton:
+        """The Enhance button, showing the image as OKLab lightness so faint
+        moons stand out. Call from _build_filter_params; if the tool does not
+        place it, it goes beside Show difference."""
+        self.enhance = QPushButton("Enhance")
+        self.enhance.setCheckable(True)
+        self.enhance.setToolTip(
+            "Show the image as its OKLab lightness, in grey, so faint moons "
+            "stand out from the sky. Display only; never saved to the image."
+        )
+        self.enhance.toggled.connect(self._on_enhance_toggled)
+        return self.enhance
+
+    def _on_enhance_toggled(self, checked: bool) -> None:
+        if checked and self.show_difference is not None and self.show_difference.isChecked():
+            self.show_difference.setChecked(False)
+        self.view_changed.emit()
+
+    def _on_difference_toggled(self, checked: bool) -> None:
+        if checked and self.enhance is not None and self.enhance.isChecked():
+            self.enhance.blockSignals(True)
+            self.enhance.setChecked(False)
+            self.enhance.blockSignals(False)
+            self.view_changed.emit()
 
     def difference_shown(self) -> bool:
         """True when the canvas should show the preview difference."""
@@ -1100,8 +1141,6 @@ class MoonEnhanceDialog(_FilterDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         self._selected_moons: list[tuple[int, int]] = []
         super().__init__("Moon Enhance", parent)
-        # Enhance and Show difference are two views of the preview; one at a time.
-        self.show_difference.toggled.connect(self._on_difference_toggled)
         self.set_help_text(
             "Detects faint moons outside the planet's disk and ring envelope "
             "and brightens them toward the target brightness. Enable Retain "
@@ -1221,13 +1260,7 @@ class MoonEnhanceDialog(_FilterDialog):
         self.clear_selected.setToolTip("Remove every selected moon.")
         self.clear_selected.setEnabled(False)
         self.clear_selected.clicked.connect(self._clear_selected_moons)
-        self.enhance = QPushButton("Enhance")
-        self.enhance.setCheckable(True)
-        self.enhance.setToolTip(
-            "Show the image as its OKLab lightness, in grey, so faint moons "
-            "stand out from the sky. Display only; never saved to the image."
-        )
-        self.enhance.toggled.connect(self._on_enhance_toggled)
+        self._make_enhance_button()
         view_layout.addWidget(self.select)
         view_layout.addWidget(self.clear_selected)
         view_layout.addStretch(1)
@@ -1240,21 +1273,6 @@ class MoonEnhanceDialog(_FilterDialog):
         self._update_select_hint()
 
     # --- views and moon selection ---------------------------------------
-
-    def luminance_view_shown(self) -> bool:
-        return self.enhance.isChecked()
-
-    def _on_enhance_toggled(self, checked: bool) -> None:
-        if checked and self.show_difference.isChecked():
-            self.show_difference.setChecked(False)
-        self.view_changed.emit()
-
-    def _on_difference_toggled(self, checked: bool) -> None:
-        if checked and self.enhance.isChecked():
-            self.enhance.blockSignals(True)
-            self.enhance.setChecked(False)
-            self.enhance.blockSignals(False)
-            self.view_changed.emit()
 
     def region_pick_active(self) -> bool:
         return self.select.isChecked()

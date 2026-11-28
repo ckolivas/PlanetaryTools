@@ -699,6 +699,49 @@ class PanelTests(unittest.TestCase):
         self.assertIsNone(edit(with_psf, lambda d: use_box(d)[0].setChecked(False))['psf'])
 
 
+    def test_enhance_and_show_difference_take_turns(self):
+        panel, _ = self.panel()
+        views = []
+        panel.view_changed.connect(lambda: views.append(panel.luminance_view_shown()))
+        panel.enhance.click()
+        self.assertEqual(views, [True])
+        panel.show_difference.setChecked(True)
+        self.assertEqual((views, panel.enhance.isChecked()), ([True, False], False))
+        panel.enhance.click()
+        self.assertFalse(panel.show_difference.isChecked())
+        self.assertTrue(panel.difference_shown() is False and panel.luminance_view_shown())
+        # A view only: the correction's settings are unchanged.
+        self.assertNotIn('enhance', panel.get_params())
+
+    def test_enhance_shows_the_image_lightness_on_the_canvas(self):
+        from planetary_tools.ui.preview import luminance_display_rgb
+        image = np.repeat(scene()[..., None], 3, axis=2)
+        window = MainWindow()
+        self.addCleanup(window.close)
+        window._set_document(ImageDocument(image))
+        shown, seen = [], []
+        canvas = window._canvas
+        original_show = canvas.show_rgb_uint8
+
+        def record(rgb):
+            shown.append(rgb)
+            original_show(rgb)
+
+        def drive():
+            panel = window._active_filter_dlg
+            try:
+                panel.preview.setChecked(False)
+                panel.enhance.click()
+                seen.append(shown[-1] if shown else None)
+            except BaseException as exc:
+                seen.append(exc)
+            panel._reject()
+        with patch.object(canvas, 'show_rgb_uint8', side_effect=record):
+            QTimer.singleShot(0, drive)
+            window._run_optical_correction()
+        self.assertEqual(len(seen), 1)
+        np.testing.assert_array_equal(seen[0], luminance_display_rgb(image))
+
     def test_tools_menu_runs_with_canvas_picking(self):
         window = MainWindow()
         self.addCleanup(window.close)
