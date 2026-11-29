@@ -192,6 +192,13 @@ class _ToolDock(QDockWidget):
         self._redock_refresh = QTimer(self)
         self._redock_refresh.setSingleShot(True)
         self._redock_refresh.timeout.connect(self._refresh_after_redock)
+        # Qt keeps the main window layout it saved for a title-bar drag after
+        # the panel floats, and the main window then stops laying out: the
+        # canvas ignores window resizes and the panel cannot redock. Once the
+        # drag is over, restoring the main window's own state clears it.
+        self._layout_reset = QTimer(self)
+        self._layout_reset.setInterval(50)
+        self._layout_reset.timeout.connect(self._reset_main_layout)
         self.topLevelChanged.connect(self._on_top_level_changed)
         self._update_button_tooltips()
         self._resize_border = FloatingResizeBorder(self)
@@ -290,10 +297,33 @@ class _ToolDock(QDockWidget):
         if floating:
             self._redock_refresh.stop()
             self._restore_floating_size()
+            self._layout_reset.start()
         else:
+            self.settle_main_layout()
             # Repaint after Qt has finished switching the floating window
             # back into the main window's backing store.
             self._redock_refresh.start(0)
+
+    def _reset_main_layout(self) -> None:
+        # A button still down means the drag may be under way.
+        if QApplication.mouseButtons() == Qt.MouseButton.NoButton:
+            self.settle_main_layout()
+
+    def settle_main_layout(self) -> None:
+        """Clear the layout Qt saved for dragging this panel, if not yet done."""
+        if not self._layout_reset.isActive():
+            return
+        self._layout_reset.stop()
+        window = self.parentWidget()
+        if isinstance(window, QMainWindow):
+            # Restoring also places a floating panel where it was saved; keep
+            # it where it is now.
+            geometry = self.geometry() if self.isFloating() else None
+            window.restoreState(window.saveState())
+            if geometry is not None:
+                self.setGeometry(geometry)
+            window.layout().invalidate()
+            window.layout().activate()
 
     def _refresh_after_redock(self) -> None:
         if self.isFloating() or not self.isVisible():
@@ -311,6 +341,14 @@ class _ToolDock(QDockWidget):
 
 
 class MainWindow(QMainWindow):
+    def resizeEvent(self, event) -> None:
+        # A window resize means any panel drag is over, even if the window
+        # system never reported the button release.
+        dock = getattr(self, "_filter_dock", None)
+        if dock is not None:
+            dock.settle_main_layout()
+        super().resizeEvent(event)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Planetary Tools")
@@ -377,6 +415,7 @@ class MainWindow(QMainWindow):
 
     def _build_toolbar(self) -> None:
         bar = QToolBar("View")
+        bar.setObjectName("ViewToolBar")  # Lets the window save its state.
         bar.setMovable(False)
         self.addToolBar(bar)
 

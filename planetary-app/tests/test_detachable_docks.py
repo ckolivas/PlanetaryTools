@@ -69,6 +69,49 @@ class DetachableDockTests(unittest.TestCase):
         self.assertTrue(window._filter_scroll.verticalScrollBar().isVisible())
         self.assertGreaterEqual(panel.height(), panel.minimumSizeHint().height())
 
+    def test_window_resizes_and_redocks_after_title_bar_drag(self):
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtTest import QTest
+        window = MainWindow()
+        dock = window._filter_dock
+        panel = _TestFilter('Test')
+        window._filter_host_layout.addWidget(panel)
+        dock.set_panel_width(window._panel_width_for(panel))
+        window.resize(1200, 800)
+        window.show()
+        dock.show()
+        self.addCleanup(window.close)
+        self.app.processEvents()
+
+        def pump():
+            for _ in range(5):
+                QTest.qWait(60)
+        start = QPoint(100, 8)
+        QTest.mousePress(dock, Qt.MouseButton.LeftButton, pos=start)
+        for i in range(1, 8):
+            QTest.mouseMove(dock, start + QPoint(-15*i, 5*i))
+            self.app.processEvents()
+        QTest.mouseRelease(dock, Qt.MouseButton.LeftButton, pos=start + QPoint(-105, 35))
+        pump()
+        self.assertTrue(dock.isFloating())
+        floating_at = dock.geometry()
+        canvas = window.centralWidget()
+        for size in ((1400, 900), (1000, 700)):
+            window.resize(*size)
+            pump()
+            self.assertEqual(canvas.width(), size[0])
+        # The floating panel stays where it was dropped.
+        self.assertEqual(dock.geometry(), floating_at)
+        dock.setFloating(False)
+        pump()
+        # Redocked beside the canvas, which shares the width with it.
+        self.assertFalse(dock.isFloating())
+        self.assertGreater(canvas.width() + dock.width(), 1000 - 20)
+        self.assertLessEqual(canvas.width() + dock.width(), 1000)
+        window.resize(1300, 850)
+        pump()
+        self.assertGreater(canvas.width() + dock.width(), 1300 - 20)
+
     def test_background_is_painted_after_repeated_redocking(self):
         window = MainWindow()
         dock = window._filter_dock
