@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from PyQt6.QtCore import QEventLoop, QSettings, QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QCloseEvent, QKeySequence
+from PyQt6.QtCore import QEvent, QEventLoop, QSettings, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QCloseEvent, QGuiApplication, QKeySequence
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -179,6 +179,11 @@ class _WorkflowWorker(QThread):
             self.failed.emit(self._current, str(exc))
 
 
+def _platform_window_drag() -> bool:
+    """Whether Qt drags floating panels as a window-system drag (Wayland)."""
+    return QGuiApplication.platformName().lower().startswith("wayland")
+
+
 class _ToolDock(QDockWidget):
     closed = pyqtSignal()
 
@@ -303,6 +308,20 @@ class _ToolDock(QDockWidget):
             self.widget().update()
         if self.parentWidget() is not None:
             self.parentWidget().update()
+
+    def event(self, event: QEvent) -> bool:
+        grabber = QWidget.mouseGrabber()
+        handled = super().event(event)
+        # On Wayland, Qt drags the panel by its title bar as a window-system
+        # drag that runs to the drop within this mouse move, then grabs the
+        # mouse for a drag already over, and never releases it. Until the
+        # next click every move then goes to the panel itself, so the cursor
+        # of whatever was under the pointer, such as the resize border's,
+        # stays as it moves on.
+        if (event.type() == QEvent.Type.MouseMove and grabber is not self
+                and QWidget.mouseGrabber() is self and _platform_window_drag()):
+            self.releaseMouse()
+        return handled
 
     def closeEvent(self, event: QCloseEvent) -> None:
         super().closeEvent(event)

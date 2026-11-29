@@ -69,6 +69,37 @@ class DetachableDockTests(unittest.TestCase):
         self.assertTrue(window._filter_scroll.verticalScrollBar().isVisible())
         self.assertGreaterEqual(panel.height(), panel.minimumSizeHint().height())
 
+    def test_grab_left_by_a_wayland_panel_drag_is_released(self):
+        from PyQt6.QtCore import QEvent, QPoint, QPointF
+        from PyQt6.QtGui import QMouseEvent
+        window = MainWindow()
+        self.addCleanup(window.close)
+        dock = window._filter_dock
+        dock.show()
+        window.show()
+        self.app.processEvents()
+        real_event = QDockWidget.event
+
+        def drag_then_grab(widget, event):
+            # Qt 6.11 on Wayland: the drag runs to its drop, then the dock grabs.
+            handled = real_event(widget, event)
+            if event.type() == QEvent.Type.MouseMove:
+                widget.grabMouse()
+            return handled
+        move = QMouseEvent(QEvent.Type.MouseMove, QPointF(50, 8), QPointF(50, 8),
+                           Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+                           Qt.KeyboardModifier.NoModifier)
+        self.addCleanup(lambda: QWidget.mouseGrabber() and QWidget.mouseGrabber().releaseMouse())
+        with patch.object(QDockWidget, 'event', drag_then_grab):
+            with patch('planetary_tools.ui.main_window._platform_window_drag', return_value=True):
+                dock.event(move)
+                self.assertIsNone(QWidget.mouseGrabber())
+            # Elsewhere the grab carries a drag in progress, so it stays.
+            with patch('planetary_tools.ui.main_window._platform_window_drag', return_value=False):
+                dock.event(move)
+                self.assertIs(QWidget.mouseGrabber(), dock)
+        dock.releaseMouse()
+
     def test_window_resizes_and_redocks_after_title_bar_drag(self):
         from PyQt6.QtCore import QPoint
         from PyQt6.QtTest import QTest
