@@ -9,6 +9,9 @@ from planetary_tools.filters.fft_denoise import (
 )
 from planetary_tools.ui.dialogs import _FilterDialog
 
+# The axis runs past the diagonal corner, so a feather end up to 200% shows.
+GRAPH_MAX_FREQUENCY = 200.0
+
 
 class SpectrumGraph(QWidget):
     markers_changed = pyqtSignal(float, float)
@@ -23,7 +26,8 @@ class SpectrumGraph(QWidget):
         self._drag_minimum = 0.
         self.setToolTip('Blue: input power. Red: predicted filtered power. '
                         'Drag the green start or red feather-end marker. '
-                        '100% Nyquist is 0.5 cycles/pixel; diagonal frequencies extend to 141%.')
+                        '100% Nyquist is 0.5 cycles/pixel; diagonal frequencies extend to 141%, '
+                        'and the shaded region beyond holds no image frequencies.')
 
     def plot_rect(self):
         return QRectF(12, 25, self.width()-24, self.height()-57)
@@ -37,29 +41,35 @@ class SpectrumGraph(QWidget):
     def frequency_x(self, frequency):
         r = self.plot_rect()
         lo = self.minimum_frequency()
-        return r.left() + (frequency-lo)/(MAX_FREQUENCY-lo)*r.width()
+        return r.left() + (frequency-lo)/(GRAPH_MAX_FREQUENCY-lo)*r.width()
 
     def position_frequency(self, x):
         r = self.plot_rect()
         lo = self.minimum_frequency()
-        return lo + (x-r.left())/r.width()*(MAX_FREQUENCY-lo)
+        return lo + (x-r.left())/r.width()*(GRAPH_MAX_FREQUENCY-lo)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = self.plot_rect()
         p.fillRect(r, QColor('#161b23'))
+        # No image frequency lies past the diagonal corner.
+        corner = self.frequency_x(MAX_FREQUENCY)
+        p.fillRect(QRectF(corner, r.top(), r.right()-corner, r.height()), QColor('#0d1016'))
         p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
         p.drawText(12, 17, 'Power spectrum (log)')
         p.drawText(12, self.height()-7, 'Frequency (% Nyquist)')
-        for tick in (-100, -50, 0, 50, 100, 140):
+        for tick in (-100, -50, 0, 50, 100, 150, 200):
             if tick < self.minimum_frequency():
                 continue
             x = self.frequency_x(tick)
             p.setPen(QColor('#323b48'))
             p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
             p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
-            p.drawText(QPointF(x-5, r.bottom()+14), str(tick))
+            label = str(tick)
+            width = p.fontMetrics().horizontalAdvance(label)
+            # Keep the end labels inside the widget.
+            p.drawText(QPointF(max(2, min(x-width/2, self.width()-2-width)), r.bottom()+14), label)
         if self.spectrum is not None:
             s = self.spectrum
             gain = transfer(s.frequency, **self.settings)
@@ -75,7 +85,7 @@ class SpectrumGraph(QWidget):
                 p.drawPath(path)
         for f, colour in ((self.settings['start'], '#78db88'),
                           (self.settings['start']+self.settings['feather'], '#ff7777')):
-            x = self.frequency_x(min(f, MAX_FREQUENCY))
+            x = self.frequency_x(min(f, GRAPH_MAX_FREQUENCY))
             p.setPen(QPen(QColor(colour), 1.5))
             p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
         p.end()
@@ -86,19 +96,19 @@ class SpectrumGraph(QWidget):
         f = self.position_frequency(event.position().x())
         self._drag_minimum = self.minimum_frequency()
         start = self.settings['start']
-        end = min(MAX_FREQUENCY, start+self.settings['feather'])
+        end = min(GRAPH_MAX_FREQUENCY, start+self.settings['feather'])
         self._drag = 'start' if abs(f-start) <= abs(f-end) else 'end'
         self.mouseMoveEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag is None:
             return
-        f = float(np.clip(self.position_frequency(event.position().x()), MIN_START, MAX_FREQUENCY))
+        f = float(np.clip(self.position_frequency(event.position().x()), MIN_START, GRAPH_MAX_FREQUENCY))
         start, feather = self.settings['start'], self.settings['feather']
         if self._drag == 'start':
-            start = f
+            start = min(f, MAX_FREQUENCY)
         else:
-            feather = max(.5, f-start)
+            feather = float(np.clip(f-start, .5, MAX_FEATHER))
         self.markers_changed.emit(start, feather)
 
     def mouseReleaseEvent(self, event):

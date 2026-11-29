@@ -412,7 +412,7 @@ Use this mainly after sharpening. A smooth radial frequency filter suppresses hi
 
 ### Frequency units
 
-100% Nyquist is 0.5 cycles per pixel. Diagonal frequencies extend to about 141.4%. Start accepts -141.4% to +141.4%. A negative Start begins attenuation before zero and can reduce even very low frequencies and overall brightness.
+100% Nyquist is 0.5 cycles per pixel. Diagonal frequencies extend to about 141.4%. The graph runs to 200% so the feather end stays visible; the darker region past 141.4% holds no image frequencies. Start accepts -141.4% to +141.4%. A negative Start begins attenuation before zero and can reduce even very low frequencies and overall brightness.
 
 ### Feather and Curve
 

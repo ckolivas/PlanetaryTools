@@ -170,7 +170,7 @@ class FftDenoiseUiTests(unittest.TestCase):
         self.assertFalse(any(c.text() == 'Auto for each image' for c in panel.findChildren(QCheckBox)))
         self.app.processEvents()
         rect = panel.graph.plot_rect()
-        x = int(rect.left()+before['start']/MAX_FREQUENCY*rect.width())
+        x = int(panel.graph.frequency_x(before['start']))
         QTest.mousePress(panel.graph, Qt.MouseButton.LeftButton, pos=QPoint(x, int(rect.center().y())))
         QTest.mouseMove(panel.graph, QPoint(x+20, int(rect.center().y())))
         QTest.mouseRelease(panel.graph, Qt.MouseButton.LeftButton)
@@ -214,6 +214,31 @@ class FftDenoiseUiTests(unittest.TestCase):
                 apply_pipeline(source, True, workflow.steps)
                 np.testing.assert_array_equal(analyse.call_args.args[0], sharpened)
             self.assertEqual(analyse.call_count, 2)
+
+    def test_feather_end_shows_and_drags_past_the_diagonal_corner(self):
+        from planetary_tools.ui.fft_denoise_dialog import GRAPH_MAX_FREQUENCY
+        panel = FftDenoiseDialog()
+        self.addCleanup(panel.close)
+        panel.show()
+        self.app.processEvents()
+        graph = panel.graph
+        rect = graph.plot_rect()
+        self.assertEqual(GRAPH_MAX_FREQUENCY, 200.)
+        self.assertAlmostEqual(graph.frequency_x(200), rect.right())
+        panel.start.setValue(100)
+        panel.feather.setValue(60)
+        y = int(rect.center().y())
+        QTest.mousePress(graph, Qt.MouseButton.LeftButton, pos=QPoint(round(graph.frequency_x(160)), y))
+        target = QPoint(round(graph.frequency_x(190)), y)
+        QTest.mouseMove(graph, target)
+        QTest.mouseRelease(graph, Qt.MouseButton.LeftButton, pos=target)
+        self.assertEqual(panel.start.value(), 100)
+        self.assertAlmostEqual(panel.feather.value(), 90, delta=1)
+        # Start stays within the image's frequencies.
+        QTest.mousePress(graph, Qt.MouseButton.LeftButton, pos=QPoint(round(graph.frequency_x(100)), y))
+        QTest.mouseMove(graph, QPoint(round(rect.right()), y))
+        QTest.mouseRelease(graph, Qt.MouseButton.LeftButton)
+        self.assertAlmostEqual(panel.start.value(), MAX_FREQUENCY, delta=.1)
 
     def test_negative_start_preset_and_marker_drag(self):
         panel = FftDenoiseDialog()
