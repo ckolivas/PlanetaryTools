@@ -11,6 +11,7 @@ from typing import Any, Callable
 import numpy as np
 
 from planetary_tools.core.document import ImageDocument
+from planetary_tools.core.scale import DEFAULT_INTERPOLATION, INTERPOLATION_LABELS
 from planetary_tools.filters.registry import (
     FILTERS,
     apply_filter,
@@ -54,6 +55,9 @@ class PipelineStep:
                 parts.append(f"{wp:g}%")
             else:
                 parts.append(f"{wp:g}% × {hp:g}%")
+            method = self.params.get("interpolation", DEFAULT_INTERPOLATION)
+            if method != DEFAULT_INTERPOLATION:
+                parts.append(INTERPOLATION_LABELS.get(method, str(method)))
         elif self.filter_id == "rotate_image":
             parts.append(f"{float(self.params.get('angle', 0.0)):g}°")
             if self.params.get("crop_to_original"):

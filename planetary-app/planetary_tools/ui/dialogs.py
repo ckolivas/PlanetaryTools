@@ -56,6 +56,7 @@ from planetary_tools.filters.registry import (
 )
 from planetary_tools.ui.busy import busy_cursor, cancellable
 from planetary_tools.ui.histogram import RgbHistogramWidget
+from planetary_tools.ui.scale_dialog import make_interpolation_combo
 
 FilterFunc = Callable[[np.ndarray, bool], np.ndarray]
 
@@ -2328,6 +2329,11 @@ def _apply_params_to_batch_widgets(
             widget.blockSignals(True)
             widget.setChecked(bool(value))
             widget.blockSignals(False)
+        elif isinstance(widget, QComboBox):
+            index = widget.findData(value)
+            widget.blockSignals(True)
+            widget.setCurrentIndex(index if index >= 0 else widget.findData(defaults[key]))
+            widget.blockSignals(False)
 
     # Refresh auto/manual enable state (or scale aspect linking) after a preset.
     sync_auto = widgets.get("_sync_auto")
@@ -2767,6 +2773,12 @@ def edit_filter_params(
         form.addRow(aspect)
         widgets["maintain_aspect"] = aspect
 
+        interpolation = make_interpolation_combo(
+            params.get("interpolation", fdef.default_params["interpolation"])
+        )
+        form.addRow("Interpolation", interpolation)
+        widgets["interpolation"] = interpolation
+
         syncing = [False]
 
         def _sync_scale_aspect(_checked: bool | None = None) -> None:
@@ -3164,6 +3176,8 @@ def edit_filter_params(
             widget.valueChanged.connect(lambda _: _mark_preset_dirty())
         elif isinstance(widget, QCheckBox):
             widget.toggled.connect(lambda _: _mark_preset_dirty())
+        elif isinstance(widget, QComboBox):
+            widget.currentIndexChanged.connect(lambda _: _mark_preset_dirty())
         elif key == "matrix":
             for row in widget:
                 for spin in row:
@@ -3196,6 +3210,8 @@ def edit_filter_params(
             out[key] = widget.value()
         elif isinstance(widget, QCheckBox):
             out[key] = widget.isChecked()
+        elif isinstance(widget, QComboBox):
+            out[key] = widget.currentData()
     if not out.pop("_use_saved_psf", True):
         out["psf"] = None
     if CLAMP_LOW_PARAM in out and not out.get(CLAMP_PARAM, False):

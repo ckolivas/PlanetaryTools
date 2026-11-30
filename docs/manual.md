@@ -218,7 +218,18 @@ Resize the image by percentage or exact pixel dimensions. Scaling changes the pi
 
 1. Enter a Scale percentage, Width or Height. With Maintain aspect ratio enabled, the other dimension follows automatically.
 2. Disable Maintain aspect ratio only when you intentionally need independent horizontal and vertical dimensions.
-3. Confirm with OK and check the resolution in the title bar. Undo if the result is unsuitable.
+3. Choose an Interpolation method, or leave it on Lanczos.
+4. Confirm with OK and check the resolution in the title bar. Undo if the result is unsuitable.
+
+### Interpolation
+
+Interpolation sets how new pixels are worked out from the original ones:
+
+- **Linear** is the softest. It never overshoots, so it adds no bright or dark fringes at edges.
+- **Cubic** is sharper than Linear, with slight overshoot at hard edges.
+- **Lanczos**, the default, keeps the most fine detail, with the most overshoot. Try Cubic or Linear if enlarging leaves fringes along a limb or around a moon.
+
+When shrinking, all three average the original pixels that fall within each new one, which limits false patterns from fine detail. Batch steps and saved workflows keep the method. Ones saved before this option use Lanczos, as they did before.
 
 ### Practical use
 

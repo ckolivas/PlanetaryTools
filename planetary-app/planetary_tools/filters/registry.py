@@ -36,7 +36,7 @@ from planetary_tools.core.crop import (
     rect_from_size_offset,
 )
 from planetary_tools.core.rotate import rotate_image
-from planetary_tools.core.scale import scale_image
+from planetary_tools.core.scale import DEFAULT_INTERPOLATION, scale_image
 from planetary_tools.filters.moon_enhance import moon_enhance
 from planetary_tools.filters.optical_correction import (
     DEFAULT_OPTICAL_CORRECTION_PARAMS,
@@ -288,7 +288,9 @@ class ScaleImageDef(FilterDef):
         wp, hp = scale_percents(params)
         new_w = max(1, int(round(w * wp / 100.0)))
         new_h = max(1, int(round(h * hp / 100.0)))
-        return scale_image(data, new_w, new_h)
+        return scale_image(
+            data, new_w, new_h, params.get("interpolation", DEFAULT_INTERPOLATION),
+        )
 
 
 @dataclass
@@ -388,6 +390,7 @@ FILTERS: dict[str, FilterDef] = {
             "width_percent": 100.0,
             "height_percent": 100.0,
             "maintain_aspect": True,
+            "interpolation": DEFAULT_INTERPOLATION,
         },
     ),
     "rotate_image": RotateImageDef(

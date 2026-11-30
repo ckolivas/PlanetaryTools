@@ -1975,7 +1975,9 @@ class MainWindow(QMainWindow):
         error = None
         with busy_cursor():  # One hourglass through scaling and display.
             try:
-                result = run_waiting(scale_image, self._document.data, new_w, new_h)
+                result = run_waiting(
+                    scale_image, self._document.data, new_w, new_h, dlg.interpolation(),
+                )
             except Exception as exc:
                 error = exc
             else:

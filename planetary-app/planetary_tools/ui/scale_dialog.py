@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -12,6 +13,23 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QVBoxLayout,
 )
+
+from planetary_tools.core.scale import DEFAULT_INTERPOLATION, INTERPOLATION_LABELS
+
+
+def make_interpolation_combo(interpolation: str = DEFAULT_INTERPOLATION) -> QComboBox:
+    """The Interpolation choice, for this dialog and for batch steps."""
+    combo = QComboBox()
+    for method, label in INTERPOLATION_LABELS.items():
+        combo.addItem(label, method)
+    index = combo.findData(interpolation)
+    combo.setCurrentIndex(index if index >= 0 else combo.findData(DEFAULT_INTERPOLATION))
+    combo.setToolTip(
+        "Linear is the softest and never overshoots at edges.\n"
+        "Cubic is sharper, with slight overshoot at hard edges.\n"
+        "Lanczos keeps the most detail, with the most overshoot."
+    )
+    return combo
 
 
 class ScaleImageDialog(QDialog):
@@ -63,6 +81,9 @@ class ScaleImageDialog(QDialog):
         self._aspect.toggled.connect(self._on_aspect_toggled)
         form.addRow(self._aspect)
 
+        self._interpolation = make_interpolation_combo()
+        form.addRow("Interpolation", self._interpolation)
+
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(
@@ -75,14 +96,18 @@ class ScaleImageDialog(QDialog):
     def output_size(self) -> tuple[int, int]:
         return self._width.value(), self._height.value()
 
-    def batch_params(self) -> dict[str, float | bool]:
-        """The chosen size as percentages, for a Scale Image batch step."""
+    def interpolation(self) -> str:
+        return self._interpolation.currentData()
+
+    def batch_params(self) -> dict[str, float | bool | str]:
+        """The size as percentages and the interpolation, for a batch step."""
         width, height = self.output_size()
         return {
             "percent": float(self._percent.value()),
             "width_percent": width / self._orig_w * 100.0,
             "height_percent": height / self._orig_h * 100.0,
             "maintain_aspect": self._aspect.isChecked(),
+            "interpolation": self.interpolation(),
         }
 
     def _on_aspect_toggled(self, _enabled: bool) -> None:
