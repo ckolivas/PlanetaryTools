@@ -51,11 +51,11 @@ Planetary Tools (PT) processes already-stacked planetary images. Open a still im
 ### How to use
 
 1. Open an image with File > Open. A colour image enables the RGB tools; some controls are unavailable for grayscale images.
-2. Inspect the planet at 100% with the toolbar's 100% button or View > Actual Size (100%); Fit shows the whole image. Use the Zoom selector, Zoom In/Out or Ctrl + mouse wheel to change magnification. Ordinary scrolling moves around a larger image.
+2. Inspect the planet at 100% with the toolbar's 100% button or View > Actual Size (100%) (Ctrl+0); the toolbar's Fit button or View > Fit to Window shows the whole image. Use the Zoom selector, Zoom In/Out or Ctrl + mouse wheel to change magnification. Ordinary scrolling moves around a larger image.
 3. Choose a processing tool from Enhance or Colours. Its controls appear in the filter dock while the canvas remains visible.
 4. Apply changes with OK, or Cancel to return to the image as it was when the tool opened.
 
-The pointer turns to an hourglass while PT is working on something that cannot be cancelled, such as opening, saving, applying a tool, updating the preview, or a batch run. Work with a progress window and Cancel button, such as Auto in Wavelet Sharpen, keeps the normal pointer.
+The pointer turns to an hourglass while PT is working on something that cannot be cancelled, such as opening, saving, applying a tool, updating the preview, or running Derotate/Align or Animate. Work with a Cancel button, such as a batch run or Auto in Wavelet Sharpen, keeps the normal pointer.
 
 ### Undocking, resizing and reattaching tool panels
 
@@ -67,7 +67,7 @@ PT remembers each tool's floating size separately, including after restarting. W
 
 When a docked panel is taller than the window, it scrolls, so its OK and Cancel buttons are never out of reach. The readout lines at the top keep their compact height, and any spare height goes to a graph or below the controls.
 
-Click the reattach button, or drag the title bar to the left or right edge of the main window, to dock the panel again at its compact width. Closing a tool panel cancels unapplied changes; use OK to keep them. These dock controls apply to panels attached to the workspace. Tools such as Caption and Rotate already open in separate dialog windows.
+Click the reattach button, or drag the title bar to the left or right edge of the main window, to dock the panel again at its compact width. Closing a tool panel cancels unapplied changes; use OK to keep them. These dock controls apply to panels attached to the workspace. Tools such as Caption and Rotate already open in separate dialog windows. While Caption or Rotate Image is open, you can still zoom and pan the image. Starting another tool, using Undo or Redo, or using the File menu to open, save or close an image first asks whether to apply or cancel the open one. Apply is unavailable while that window's OK is, for example when a caption does not fit.
 
 <img src="images/workspace_floating.png" alt="Undocked Curves panel enlarged to give its graph more space" width="600">
 
@@ -87,11 +87,11 @@ Most figures use the supplied Saturn image PT_4moons.png. Screenshot settings il
 
 You can drop one image from your file manager onto the main window to open it. PT uses the usual unsaved-change prompt. Drop multiple image files onto Batch, Derotate/Align, Animate or RGB Compose to add them; duplicate files are skipped. In RGB Compose, filenames determine channel assignment, or drop one file directly onto a Red, Green or Blue field to set that channel.
 
-Drag rows within the Batch, Derotate/Align and Animate file lists to change their order. The alignment reference stays attached to the same image. Animate uses capture-time ordering instead when motion interpolation is enabled. File drops and reordering are unavailable while a batch, alignment or animation job is running.
+Drag rows within the Batch, Derotate/Align and Animate file lists to change their order. To take files out of a list, select one or more rows, then click Remove or press Delete. The alignment reference stays attached to the same image. Animate uses capture-time ordering instead when motion interpolation is enabled. File drops and reordering are unavailable while a batch, alignment or animation job is running.
 
 **File > Open / Open Recent / Save / Save As / Close**
 
-PT remembers file-dialog locations and the last selected output format. Save As starts in the last directory used to open an image, with the current image name, and adjusts its extension to the selected format. RGB Decompose starts the same way, with the image name as its base filename; Animate uses the last open directory when no output path is already entered. Batch keeps its own input/output directory choices.
+PT remembers file-dialog locations and the last selected output format. Save As starts in the last directory used to open an image, with the current image name, and adjusts its extension to the selected format. If the name ends in something other than a supported image extension, such as saturn.v2, the new extension is added after it (saturn.v2.png). RGB Decompose starts the same way, with the image name as its base filename; Animate uses the last open directory when no output path is already entered. Batch keeps its own input/output directory choices. Derotate/Align's output folder picker starts in the folder already entered, or otherwise in the last open directory.
 
 <img src="images/save.png" alt="Opening and saving images interface" width="760">
 
@@ -153,20 +153,24 @@ Most filter docks share preview, input/output readouts and preset controls. Trea
 
 1. Leave Preview on canvas enabled while adjusting the tool. Turn it off and on to compare against the image as it was when the tool opened.
 2. In the Enhance tools (except Merge Wavelet Detail), enable Show difference to replace the canvas view with the preview minus the original. It is available only while Preview on canvas is enabled.
-3. Choose Default to start from the built-in settings, Last to recall the last accepted settings, or a named preset. Save creates or updates a reusable preset; reserved presets cannot be deleted.
+3. Choose Default to start from the built-in settings, Last to recall the last accepted settings, or a named preset. Save stores the settings as a reusable preset and asks before replacing one with the same name. Delete also asks first. Reserved presets cannot be replaced or deleted.
 4. Click OK to apply the current settings. Cancel discards the tool session. Turning preview off does not disable the operation when you click OK.
 
 ### Sliders and number boxes
 
-Most number boxes have a slider. Drag it, or click beside the handle to move in larger steps; the box shows the exact value. To enter an exact value, type it, use the box's arrows, or turn the mouse wheel over the box. The wheel over a slider does not change its value, so panels can be scrolled safely. Slider and box always match, including after a preset or Auto, and are unavailable together.
+Most number boxes have a slider. Drag it, or click beside the handle to move in larger steps; the box shows the exact value. To enter an exact value, type it, use the box's arrows, or click in the box and then turn the mouse wheel over it. Turning the wheel over a slider, or over a box you have not clicked in, leaves the value alone, so panels can be scrolled safely. Drop-down lists in tool panels beside the image also ignore the wheel until you click or select them. Slider and box always match, including after a preset or Auto, and are unavailable together.
 
 - Settings with a wide range, such as the Wavelet Sharpen amounts, change more slowly towards the low end of the slider. Saturation, Vibrance, Gamma and the rotation angle change more slowly around the middle, which is no change.
 - Some sliders cover only the most useful part of the range: 10% to 400% for Scale Image, 180° either way for rotation, and -2 to 2 for the Colour Correction Matrix. Crop sizes, offsets and borders, and the Caption font size, are limited in the same way. A value typed beyond the slider's range still applies, and the handle stays at the end.
-- Batch step settings have the same kind of sliders. In Curves, drag the points on the graph instead.
+- Batch step settings have the same kind of sliders. In Curves, drag the points on the graph instead; its Input and Output boxes have no sliders and respond to the wheel without being clicked first.
 
 ### Input and output
 
 Minimum and maximum levels are shown as percentages. Enhance tools also show brightness increase and a noise score. Output statistics are measured before clipping; they can show values below 0% or above 100%.
+
+### RGB histogram
+
+Levels, Colour Correction Matrix, Saturation and Vibrance, and Stretch Contrast OKLab show a histogram above their controls. Each channel has its own coloured fill and outline. The fills blend where they overlap, so a range shared by all three channels looks grey. Point at the graph to see a level and each channel's pixel count. Curves draws its own histogram behind the graph.
 
 ### Show difference
 
@@ -225,7 +229,7 @@ Resize the image by percentage or exact pixel dimensions. Scaling changes the pi
 ### How to use
 
 1. Enter a Scale percentage, Width or Height. With Maintain aspect ratio enabled, the other dimension follows automatically.
-2. Disable Maintain aspect ratio only when you intentionally need independent horizontal and vertical dimensions.
+2. Disable Maintain aspect ratio only when you intentionally need independent horizontal and vertical dimensions. Scale is then unavailable; set Width and Height separately.
 3. Choose an Interpolation method, or leave it on Lanczos.
 4. Confirm with OK and check the resolution in the title bar. Undo if the result is unsuitable.
 
@@ -268,7 +272,7 @@ Rotate the frame or mirror it horizontally or vertically. Positive angles rotate
 
 1. Enter an angle or use the 90-degree and 180-degree preset buttons.
 2. Select Flip horizontal and/or Flip vertical if needed. These are image mirrors, not changes to channel alignment.
-3. Enable Preview to inspect the orientation. Choose Crop to original size if you want to retain the original canvas dimensions.
+3. Enable Preview to inspect the orientation; you can zoom and pan the image while the window is open. Choose Crop to original size if you want to retain the original canvas dimensions.
 4. Click OK to apply, or Cancel to restore the starting image.
 
 ### Corners and empty areas
@@ -709,7 +713,7 @@ Adjust black point, white point and midtones for Luminance or an individual RGB 
 
 ### How to use
 
-1. Choose the channel. Adjust Input minimum and maximum to define the useful tonal range. Stretch sets the selected channel's input maximum to its measured peak.
+1. Choose the channel. Adjust Input minimum and maximum to define the useful tonal range. The minimum always stays below the maximum: if you move one to or past the other, the other moves to stay 0.5% away. A typed limit takes effect when you press Enter, leave the box or click OK. Stretch sets the selected channel's input maximum to its measured peak.
 2. Adjust Gamma for midtones: 1.00 is unchanged and values above 1 brighten midtones.
 3. Set Output minimum and maximum to rescale or offset brightness. PT applies output mapping before input mapping and gamma, so recheck the combined result when changing both.
 4. Use Auto Balance for an automatic RGB starting point, Reset for the current channel, or Reset all for every channel.
@@ -871,7 +875,7 @@ To keep several captions, such as a signature line or a per-target layout, use t
 
 Border sets the distance in pixels between the visible text and the selected image edges. Centre positions keep the text horizontally centred while respecting the side borders. Font size and border are independent of canvas zoom. If the caption cannot fit, reduce its size, border or number of lines; OK remains unavailable until it fits.
 
-Preview on canvas compares the caption with the original. OK adds the caption to the image; Cancel leaves the image unchanged. Undo Caption removes it. A coloured caption converts a grayscale image to RGB; neutral text keeps it grayscale. Undo also restores the original colour mode. Add captions near the end of processing, before saving the final image.
+Preview on canvas compares the caption with the original, and you can zoom and pan the image while the Caption window is open. OK adds the caption to the image; Cancel leaves the image unchanged. Undo Caption removes it. A coloured caption converts a grayscale image to RGB; neutral text keeps it grayscale. Undo also restores the original colour mode. Add captions near the end of processing, before saving the final image.
 
 [Back to contents](#contents)
 
@@ -890,9 +894,9 @@ Register a set of still images to a chosen reference using translation and optio
 ### How to use
 
 1. Add files or folders, select a representative sharp frame and click Set as reference. Remove unsuitable inputs before estimating.
-2. Keep Mask dim pixels on at 25% initially. Enable Derotate only if relative image rotation needs correction; set a realistic Max search angle.
+2. Keep Mask dim pixels on, with Brightness mask at 25% initially. Enable Derotate only if relative image rotation needs correction; set a realistic Max search angle.
 3. Click Estimate and inspect the angle, dx, dy, score and status for each row. Widen table columns by dragging their dividers; double-click to fit.
-4. Choose the output folder, suffix and bit depth. Keep Subpixel alignment enabled for fractional shifts. Click Run to write aligned copies.
+4. Choose the output Folder, Filename suffix and Output depth. Keep Subpixel alignment enabled for fractional shifts. Click Run to write aligned copies.
 
 ### Mask definition
 
@@ -901,6 +905,10 @@ The threshold is minimum + percentage x (maximum - minimum), measured separately
 ### Inspect warnings
 
 A solution at the search limit deserves review. Change the reference, mask or allowed rotation and estimate again if the planet or rings are visibly misplaced.
+
+### While it runs
+
+Estimate and Run cannot be cancelled. Until they finish, the file list and the match and output settings are locked, and the window cannot be closed. If Run stops with an error, the estimates are kept, so you can fix the problem and click Run again without repeating Estimate.
 
 ### Canvas and purpose
 
@@ -974,7 +982,7 @@ With Measure each colour channel enabled, red, green and blue are each corrected
 
 ### Batches
 
-Until a moon is clicked, each image's moons are chosen again in a batch (the step editor's Auto-select moons); with a loaded PSF, every image uses it, and the step editor can untick it. Once moons are clicked, each is followed to the nearest moon within 30 pixels, so moons drifting between frames of a series are still found; the step editor lists their positions. An image without a usable moon is reported as failed.
+Until a moon is clicked, each image's moons are chosen again in a batch (the step editor's Auto-select moons); with a loaded PSF, every image uses it, and the step editor can untick it. The step editor's OK is available only when the step has something to use: its saved PSF, Auto-select moons or clicked moons. Once moons are clicked, each is followed to the nearest moon within 30 pixels, so moons drifting between frames of a series are still found; the step editor lists their positions. An image without a usable moon is reported as failed.
 
 ### Limits
 
@@ -994,7 +1002,7 @@ Create GIF, animated PNG, WebP or MP4 from a sequence of still images. Align and
 
 ### How to use
 
-1. Add files/folders and review the list. Without interpolation, inputs are initially sorted by filename; use Move up/down to adjust the sequence.
+1. Add files/folders and review the list; select one or more rows and click Remove, or press Delete, to take files out. Without interpolation, inputs are initially sorted by filename; use Move up/down to adjust the sequence.
 2. Set Frame rate for playback speed and choose Back and forth if you want the sequence to return in reverse without repeating its endpoints.
 3. For missing times, enable Generate frames with motion interpolation. Confirm the Captured and Rounded UTC columns and choose Frame interval, normally 1 minute.
 4. Choose a format and output path, then Run. Frame rate and interpolation settings are remembered.
@@ -1032,7 +1040,7 @@ Apply an ordered pipeline to many images and write processed copies. Batch runs 
 ### How to use
 
 1. Add files from any folders or Add folder. Set Include subfolders as needed and review the displayed input list. Remove unwanted files.
-2. Choose a Filter and Preset, then Add it to the pipeline. Edit changes its parameters; Up/Down changes processing order; Remove deletes a step. Alternatively, Current workflow fills the pipeline with the edits applied to the open image, in order.
+2. Choose a Filter and Preset, then Add it to the pipeline. Edit changes its parameters; drag a step, or use Up/Down, to change the processing order; Remove, or the Delete key with the pipeline list selected, deletes the selected step. Alternatively, Current workflow fills the pipeline with the edits applied to the open image, in order.
 3. Place FFT Denoise after sharpening. Choose Auto in its batch editor, or use an Auto preset, to recalculate the denoise curve for every image after earlier steps.
 4. Set output folder, filename suffix, depth and optional Preserve subfolder structure. Save workflow to reuse the pipeline and output options, then Run batch.
 
@@ -1049,6 +1057,10 @@ Process one image interactively, then click Current workflow to repeat the same 
 ### Workflows and presets
 
 A .ptbatch workflow describes a pipeline and output options. It is different from a single-tool preset. Load workflow restores the saved configuration; check the current inputs and destination before running. Saving an image with Save Workflow With Image writes one beside it.
+
+### While a batch runs
+
+The inputs, pipeline and output settings are locked, and the window cannot be closed until the batch finishes or is cancelled. Cancel stops after the step in progress, including any Auto search it is running. The image being processed is discarded unless PT is already saving it, and images already written are kept. PT then reports how many images were processed before it stopped.
 
 ### Auto versus manual
 
@@ -1078,13 +1090,13 @@ Use view controls to inspect pixels and Help to identify the running version or 
 
 *The failed network check shown here does not establish whether a newer release is available.*
 
-<img src="images/menu_view.png" alt="View menu with actual size and zoom commands" width="320">
+<img src="images/menu_view.png" alt="View menu with zoom, actual size and fit to window commands" width="320">
 
 <img src="images/menu_help.png" alt="Help menu with the startup update check enabled" width="320">
 
 ### How to use
 
-1. Use the toolbar's 100% button or View > Actual Size (100%) for one image pixel per canvas pixel, and Fit to see the whole image. Zoom In and Zoom Out are display changes and do not resize the image.
+1. Use the toolbar's 100% button or View > Actual Size (100%) (Ctrl+0) for one image pixel per canvas pixel, and the toolbar's Fit button or View > Fit to Window to see the whole image. Zoom In and Zoom Out are display changes and do not resize the image.
 2. Open Help > About Planetary Tools to see the version and author information.
 3. Choose Help > Check for Updates to query GitHub releases. If a newer version is found, View Release opens its download page.
 4. Check for Updates at Startup, enabled by default, checks quietly each time PT starts and shows the update window only when a newer release is available. Untick it to stop the automatic check.
