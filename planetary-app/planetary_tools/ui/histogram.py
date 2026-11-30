@@ -21,11 +21,18 @@ _MAX_SAMPLES = 250_000
 _PLOT_HEIGHT = 120
 _HEADER_HEIGHT = 24
 
-_CHANNEL_COLOURS = (
-    QColor(235, 70, 70, 200),
-    QColor(70, 210, 80, 200),
-    QColor(80, 130, 235, 200),
+_CHANNEL_FILLS = (
+    QColor(235, 70, 70, 110),
+    QColor(70, 210, 80, 110),
+    QColor(80, 130, 235, 110),
 )
+_CHANNEL_STROKES = (
+    QColor(245, 95, 95, 235),
+    QColor(95, 225, 105, 235),
+    QColor(110, 155, 245, 235),
+)
+_GRAY_FILL = QColor(190, 195, 205, 135)
+_GRAY_STROKE = QColor(230, 232, 238, 240)
 
 
 def _subsample_rgb(rgb: np.ndarray) -> np.ndarray:
@@ -108,7 +115,8 @@ class RgbHistogramWidget(QWidget):
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.addWidget(QLabel("RGB histogram"))
+        self._title_label = QLabel("RGB histogram")
+        header.addWidget(self._title_label)
         header.addStretch()
         self._space_combo = QComboBox()
         self._space_combo.addItem("Perceptual (sRGB)", True)
@@ -132,6 +140,7 @@ class RgbHistogramWidget(QWidget):
     def set_data(self, data: np.ndarray, is_grayscale: bool) -> None:
         self._data = np.asarray(data, dtype=np.float32)
         self._is_grayscale = is_grayscale
+        self._title_label.setText("Greyscale histogram" if is_grayscale else "RGB histogram")
         self._recompute()
 
     def _on_space_changed(self) -> None:
@@ -148,7 +157,9 @@ class RgbHistogramWidget(QWidget):
                 self._data,
                 perceptual=self._perceptual,
             )
-        self._plot.set_histograms(self._histograms, self._counts)
+        self._plot.set_histograms(
+            self._histograms, self._counts, is_grayscale=self._is_grayscale
+        )
         self._plot.repaint()
 
 
@@ -164,6 +175,7 @@ class _HistogramPlot(QWidget):
         super().__init__(parent)
         self._histograms = np.zeros((3, HISTOGRAM_BINS), dtype=np.float32)
         self._counts = np.zeros((3, HISTOGRAM_BINS), dtype=np.float32)
+        self._is_grayscale = False
         self._hover_bin: int | None = None
         self.setMinimumHeight(_PLOT_HEIGHT)
         self.setSizePolicy(
@@ -184,9 +196,14 @@ class _HistogramPlot(QWidget):
         self._tip.hide()
 
     def set_histograms(
-        self, histograms: np.ndarray, counts: np.ndarray | None = None
+        self,
+        histograms: np.ndarray,
+        counts: np.ndarray | None = None,
+        *,
+        is_grayscale: bool = False,
     ) -> None:
         self._histograms = np.asarray(histograms, dtype=np.float32)
+        self._is_grayscale = bool(is_grayscale)
         if counts is None:
             self._counts = np.zeros_like(self._histograms)
         else:
@@ -212,20 +229,41 @@ class _HistogramPlot(QWidget):
         painter.setPen(QPen(QColor(90, 90, 96), 1))
         painter.drawRect(left, top, plot_w - 1, plot_h - 1)
 
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        for ch in (1, 0, 2):
+        curves: list[tuple[QPainterPath, QPainterPath, QColor, QColor]] = []
+        series = (
+            [(0, _GRAY_FILL, _GRAY_STROKE)]
+            if self._is_grayscale
+            else [(ch, _CHANNEL_FILLS[ch], _CHANNEL_STROKES[ch]) for ch in (0, 1, 2)]
+        )
+        for ch, fill_col, stroke_col in series:
             hist = self._histograms[ch]
             if float(hist.max()) <= 0.0:
                 continue
-            path = QPainterPath()
-            path.moveTo(left, bottom)
+            fill_path = QPainterPath()
+            line_path = QPainterPath()
+            fill_path.moveTo(left, bottom)
             for i, value in enumerate(hist):
                 x = left + (i / max(HISTOGRAM_BINS - 1, 1)) * plot_w
                 y = bottom - float(value) * plot_h
-                path.lineTo(x, y)
-            path.lineTo(right, bottom)
-            path.closeSubpath()
-            painter.fillPath(path, _CHANNEL_COLOURS[ch])
+                fill_path.lineTo(x, y)
+                if i == 0:
+                    line_path.moveTo(x, y)
+                else:
+                    line_path.lineTo(x, y)
+            fill_path.lineTo(right, bottom)
+            fill_path.closeSubpath()
+            curves.append((fill_path, line_path, fill_col, stroke_col))
+
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_SourceOver
+            if self._is_grayscale
+            else QPainter.CompositionMode.CompositionMode_Screen
+        )
+        for fill_path, _line_path, fill_col, _stroke_col in curves:
+            painter.fillPath(fill_path, fill_col)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        for _fill_path, line_path, _fill_col, stroke_col in curves:
+            painter.strokePath(line_path, QPen(stroke_col, 1))
 
         painter.setPen(QPen(QColor(120, 120, 128), 1, Qt.PenStyle.DashLine))
         mid_x = left + plot_w * 0.5
@@ -256,6 +294,9 @@ class _HistogramPlot(QWidget):
 
     def _tip_html(self, bin_i: int) -> str:
         level_pct = bin_i / max(HISTOGRAM_BINS - 1, 1) * 100.0
+        if self._is_grayscale:
+            g = int(round(float(self._counts[0, bin_i])))
+            return f"{level_pct:.1f}%<br>Pixels {g:,}"
         r = int(round(float(self._counts[0, bin_i])))
         g = int(round(float(self._counts[1, bin_i])))
         b = int(round(float(self._counts[2, bin_i])))
