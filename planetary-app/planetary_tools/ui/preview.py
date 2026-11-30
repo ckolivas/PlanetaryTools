@@ -17,6 +17,8 @@ from planetary_tools.ui.busy import busy_cursor, run_waiting
 class PreviewResult:
     data: np.ndarray
     stats: FilterOutputStats | None = None
+    # Tool-specific results, passed to the panel's update_preview_details.
+    details: object = None
 
 
 FilterFunc = Callable[[np.ndarray, bool], np.ndarray | PreviewResult]
@@ -98,6 +100,11 @@ class PreviewController(QObject):
         if not self._active or not self._preview_enabled or self._evaluation is None:
             return None
         return self._evaluation.stats
+
+    def output_details(self) -> object:
+        if not self._active or not self._preview_enabled or self._evaluation is None:
+            return None
+        return self._evaluation.details
 
     def start(self, data: np.ndarray, is_grayscale: bool) -> None:
         self._original = data.copy()

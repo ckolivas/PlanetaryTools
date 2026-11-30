@@ -584,6 +584,12 @@ Align the red and blue channels to green using the same registration approach as
 3. Use shift-only alignment by disabling Derotate, or enable it when rotation between channels is expected. Set a realistic Max search angle.
 4. Inspect coloured fringes on the limb and rings with preview on/off. Apply when the channels agree more closely.
 
+### Calculated movement
+
+While Preview on canvas is on, the Red and Blue lines show how each channel is moved to match green: dx and dy in pixels, then the rotation in degrees. Positive dx moves the channel right, positive dy moves it down and positive angles turn it counter-clockwise. The channel is rotated about the image centre and then shifted, so if the planet is off centre, dx and dy also make up for the movement the rotation causes. The rotation is 0.00° when Derotate is off.
+
+The values belong to the preview on the canvas and update when it does. A weak match or a rotation that reaches Max search angle is noted below that channel's line; inspect the result closely and adjust the mask or search angle.
+
 ### Masking is for measurement
 
 Dim pixels are ignored when estimating alignment; they are not removed from the resulting image.

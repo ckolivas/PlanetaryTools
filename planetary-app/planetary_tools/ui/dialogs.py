@@ -646,6 +646,9 @@ class _FilterDialog(QWidget):
                     f"Noise — {shown:.2f}  (before clipping)"
                 )
 
+    def update_preview_details(self, details: object) -> None:
+        """Show a preview's tool-specific results; None means preview is off."""
+
     def _selected_readout_channel(self) -> str | None:
         return None
 

@@ -14,7 +14,9 @@ from scipy.ndimage import rotate, shift
 from planetary_tools.core.align import align_channel
 from planetary_tools.core.brightness import measure_brightness
 from planetary_tools.core.document import ImageDocument
-from planetary_tools.core.field_derotate import apply_rigid, estimate_rigid, mask_alignment_background
+from planetary_tools.core.field_derotate import (
+    RigidMatch, apply_rigid, estimate_rigid, mask_alignment_background,
+)
 from planetary_tools.ui.align_rgb_dialog import AlignRgbDialog
 from planetary_tools.ui.dialogs import ExtractComponentDialog
 from planetary_tools.ui.main_window import MainWindow
@@ -48,8 +50,8 @@ class AlignRgbDialogTests(unittest.TestCase):
         data = np.random.default_rng(25).random((10, 12, 3), dtype=np.float32)
         for func, expected in ((default, (.25, True, 45)), (changed, (.5, True, 3)),
                                (disabled, (None, False, 3))):
-            with patch('planetary_tools.ui.align_rgb_dialog.align_channel',
-                       side_effect=lambda ref, target, **kwargs: target.copy()) as align:
+            with patch('planetary_tools.ui.align_rgb_dialog.align_channel_with_match',
+                       side_effect=lambda ref, target, **kwargs: (target.copy(), RigidMatch(0, 0, 0, 1))) as align:
                 np.testing.assert_array_equal(func(data, False), data)
                 self.assertEqual(align.call_count, 2)
                 for call in align.call_args_list:
@@ -100,6 +102,13 @@ class AlignRgbDialogTests(unittest.TestCase):
                 shown = window._preview.display_data().copy()
                 self.assertEqual(panel._output_label.text(),
                                  measure_brightness(shown, False).format_line('Output — '))
+                for name, channel in (('Red', 0), ('Blue', 2)):
+                    match = estimate_rigid(mask_alignment_background(green, .35),
+                                           mask_alignment_background(data[..., channel], .35), max_angle=2)
+                    np.testing.assert_array_equal(
+                        shown[..., channel], apply_rigid(data[..., channel], match, expand=False))
+                    text = f'{name} — dx {match.dx:+.2f} px, dy {match.dy:+.2f} px, {match.angle_deg:+.2f}°'
+                    self.assertEqual(panel._match_labels[name].text(), text)
                 expected[:] = [shown]
                 np.testing.assert_array_equal(window._document.data, data)
                 np.testing.assert_array_equal(shown[..., 1], green)
@@ -107,6 +116,10 @@ class AlignRgbDialogTests(unittest.TestCase):
                 panel.preview.setChecked(False)
                 np.testing.assert_array_equal(window._preview.display_data(), data)
                 self.assertEqual(panel._output_label.text(), 'Output — (preview off)')
+                self.assertEqual(panel._match_labels['Red'].text(), 'Red — (preview off)')
+                panel.preview.setChecked(True)
+                self.assertEqual(panel._match_labels['Blue'].text(), text)
+                panel.preview.setChecked(False)
                 # Commit the latest settings even with preview disabled.
                 (panel._accept if accept else panel._reject)()
             except BaseException as exc:
@@ -129,6 +142,21 @@ class AlignRgbDialogTests(unittest.TestCase):
             window._document.modified = False
             window.close()
 
+    def test_readout_directions_and_warnings(self):
+        marker = np.zeros((41, 41), dtype=np.float32)
+        marker[20, 30] = 1
+        for match, position in ((RigidMatch(0, 0, 4, 1), (20, 34)), (RigidMatch(0, 4, 0, 1), (24, 30)),
+                                (RigidMatch(90, 0, 0, 1), (10, 20)), (RigidMatch(90, 3, 0, 1), (13, 20))):
+            moved = apply_rigid(marker, match, expand=False)
+            self.assertEqual(np.unravel_index(moved.argmax(), moved.shape), position)
+        panel = AlignRgbDialog()
+        self.addCleanup(panel.close)
+        panel.update_preview_details((RigidMatch(-.001, -2.5, 1.234, .1, 'Weak match'),
+                                      RigidMatch(45, 0, 0, 1, 'Hit search limit')))
+        self.assertEqual([label.text() for label in panel._match_labels.values()],
+                         ['Red — dx +1.23 px, dy -2.50 px, +0.00°\nRed: weak match',
+                          'Blue — dx +0.00 px, dy +0.00 px, +45.00°\nBlue: hit search limit'])
+
     def test_extract_component_measures_its_own_output(self):
         data = np.zeros((20, 30, 3), dtype=np.float32)
         data[5:10, 5:10] = (.2, .4, .6)
@@ -149,7 +177,7 @@ class AlignRgbDialogTests(unittest.TestCase):
             window._active_filter_dlg.preview.setChecked(False)
             window._active_filter_dlg._accept()
         try:
-            with patch('planetary_tools.ui.align_rgb_dialog.align_channel',
+            with patch('planetary_tools.ui.align_rgb_dialog.align_channel_with_match',
                        side_effect=ValueError('Alignment failed')), \
                  patch('PyQt6.QtWidgets.QMessageBox.critical') as error:
                 QTimer.singleShot(0, accept)

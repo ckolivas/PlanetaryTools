@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from scipy.ndimage import (
     distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates,
@@ -11,6 +13,9 @@ from scipy.ndimage import shift as ndi_shift
 from scipy.optimize import least_squares
 
 from planetary_tools.core.colour import linear_luminance
+
+if TYPE_CHECKING:
+    from planetary_tools.core.field_derotate import RigidMatch
 
 _MAX_SHIFT_PX = 5  # Local translation correction, in original pixels.
 
@@ -268,6 +273,16 @@ def align_channel(
     the original target once, keeping the reference channel's canvas size.
     Set ``mask_fraction=None`` to include dim pixels in registration.
     """
+    return align_channel_with_match(
+        reference, target, mask_fraction=mask_fraction, rotate=rotate, max_angle=max_angle,
+    )[0]
+
+
+def align_channel_with_match(
+    reference: np.ndarray, target: np.ndarray, *,
+    mask_fraction: float | None = .25, rotate: bool = False, max_angle: float = 45.0,
+) -> tuple[np.ndarray, RigidMatch]:
+    """``align_channel``, also returning the transform it applied."""
     # field_derotate uses the shared refinement primitives in this module.
     from planetary_tools.core.field_derotate import (
         apply_rigid, estimate_rigid, mask_alignment_background,
@@ -284,7 +299,7 @@ def align_channel(
         ref = mask_alignment_background(reference, mask_fraction)
         tgt = mask_alignment_background(target, mask_fraction)
     match = estimate_rigid(ref, tgt, rotate=rotate, max_angle=max_angle)
-    return apply_rigid(target, match, expand=False)
+    return apply_rigid(target, match, expand=False), match
 
 
 def align_to_reference(reference: np.ndarray, target: np.ndarray) -> np.ndarray:

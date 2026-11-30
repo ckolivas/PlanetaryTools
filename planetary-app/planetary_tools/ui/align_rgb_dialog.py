@@ -7,8 +7,12 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PyQt6.QtWidgets import QCheckBox, QLabel
 
-from planetary_tools.core.align import align_channel
+from planetary_tools.core.align import align_channel_with_match
+from planetary_tools.core.brightness import measure_brightness
+from planetary_tools.core.field_derotate import RigidMatch
+from planetary_tools.filters.registry import FilterOutputStats
 from planetary_tools.ui.dialogs import _FilterDialog
+from planetary_tools.ui.preview import PreviewResult
 from planetary_tools.ui.value_slider import DoubleSpinBox, add_spin_row
 
 
@@ -17,6 +21,16 @@ class AlignRgbDialog(_FilterDialog):
         super().__init__("Align RGB", parent)
 
     def _build_filter_params(self) -> None:
+        self._match_labels = {name: QLabel(f"{name} —") for name in ("Red", "Blue")}
+        for label in self._match_labels.values():
+            label.setStyleSheet("font-weight: bold;")
+            label.setToolTip(
+                "How this channel is moved to match green, in pixels and degrees.\n"
+                "Positive dx is right, positive dy is down and positive angles\n"
+                "are counter-clockwise. The channel is rotated about the image\n"
+                "centre, then shifted."
+            )
+            self._form.addRow(label)
         hint = QLabel("Align red and blue to green. Green and the canvas size stay unchanged.")
         hint.setWordWrap(True)
         self._form.addRow(hint)
@@ -63,28 +77,58 @@ class AlignRgbDialog(_FilterDialog):
         self._derotate.toggled.connect(self.params_changed.emit)
         self._max_angle.valueChanged.connect(self.params_changed.emit)
 
+    def update_preview_details(self, details: tuple[RigidMatch, RigidMatch] | None) -> None:
+        if details is None:
+            for name, label in self._match_labels.items():
+                label.setText(f"{name} — (preview off)")
+            return
+        for (name, label), match in zip(self._match_labels.items(), details):
+            # Adding zero turns a rounded -0.0 into 0.0.
+            dx, dy, angle = (round(v, 2) + 0.0 for v in (match.dx, match.dy, match.angle_deg))
+            text = f"{name} — dx {dx:+.2f} px, dy {dy:+.2f} px, {angle:+.2f}°"
+            if match.status != "OK":
+                text += f"\n{name}: {match.status.lower()}"
+            label.setText(text)
+
     def build_filter_func(self):
+        align = self._build_align_func()
+        return lambda data, is_grayscale: align(data, is_grayscale)[0]
+
+    def build_preview_func(self):
+        align = self._build_align_func()
+
+        def preview(data: np.ndarray, is_grayscale: bool) -> PreviewResult:
+            pixels, matches = align(data, is_grayscale)
+            return PreviewResult(
+                pixels, FilterOutputStats(measure_brightness(pixels, False)), matches)
+
+        return preview
+
+    def _build_align_func(self):
         # Snapshot controls before the preview worker starts. Each render uses
         # the original RGB source, never a previously aligned preview.
         fraction = self._mask_percent.value() / 100 if self._mask_enabled.isChecked() else None
         rotate = self._derotate.isChecked()
         angle = self._max_angle.value()
 
-        def apply(data: np.ndarray, is_grayscale: bool) -> np.ndarray:
+        def apply(
+            data: np.ndarray, is_grayscale: bool,
+        ) -> tuple[np.ndarray, tuple[RigidMatch, RigidMatch]]:
             if is_grayscale or data.ndim != 3 or data.shape[2] != 3:
                 raise ValueError("Align RGB requires an RGB image.")
             green = data[..., 1]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 f_red = pool.submit(
-                    align_channel, green, data[..., 0],
+                    align_channel_with_match, green, data[..., 0],
                     mask_fraction=fraction, rotate=rotate, max_angle=angle,
                 )
                 f_blue = pool.submit(
-                    align_channel, green, data[..., 2],
+                    align_channel_with_match, green, data[..., 2],
                     mask_fraction=fraction, rotate=rotate, max_angle=angle,
                 )
-                red = f_red.result()
-                blue = f_blue.result()
-            return np.stack([red, green, blue], axis=-1).astype(np.float32, copy=False)
+                red, red_match = f_red.result()
+                blue, blue_match = f_blue.result()
+            pixels = np.stack([red, green, blue], axis=-1).astype(np.float32, copy=False)
+            return pixels, (red_match, blue_match)
 
         return apply

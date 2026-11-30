@@ -1462,6 +1462,7 @@ class MainWindow(QMainWindow):
         preview_on = self._preview.is_active and dlg.preview.isChecked()
         if not preview_on:
             dlg.update_output_brightness(None)
+            dlg.update_preview_details(None)
             dlg.update_histogram_display(None)
             return
         stats = self._preview.output_stats()
@@ -1474,6 +1475,7 @@ class MainWindow(QMainWindow):
             stats.source_noise_level,
             channel_info=stats.channel_brightness,
         )
+        dlg.update_preview_details(self._preview.output_details())
         preview_data = self._preview.display_data()
         if preview_data is not None:
             dlg.update_histogram_display(preview_data)
