@@ -119,8 +119,8 @@ class BatchDialog(QDialog):
         root = QVBoxLayout(self)
 
         # Input
-        in_group = QGroupBox("Input")
-        in_layout = QFormLayout(in_group)
+        self._in_group = QGroupBox("Input")
+        in_layout = QFormLayout(self._in_group)
         self._input_label = QLabel(str(self._input_folder) if self._input_folder else "No input selected")
         self._input_label.setWordWrap(True)
         add_files = QPushButton("Add files…")
@@ -158,11 +158,11 @@ class BatchDialog(QDialog):
         edit_inputs.addStretch()
         in_layout.addRow(edit_inputs)
         self._refresh_folder_inputs()
-        root.addWidget(in_group)
+        root.addWidget(self._in_group)
 
         # Pipeline
-        pipe_group = QGroupBox("Filter pipeline")
-        pipe_layout = QVBoxLayout(pipe_group)
+        self._pipe_group = QGroupBox("Filter pipeline")
+        pipe_layout = QVBoxLayout(self._pipe_group)
         self._step_list = QListWidget()
         pipe_layout.addWidget(self._step_list)
 
@@ -227,13 +227,13 @@ class BatchDialog(QDialog):
         wf_row.addWidget(self._current_wf_btn)
         wf_row.addStretch(1)
         pipe_layout.addLayout(wf_row)
-        root.addWidget(pipe_group)
+        root.addWidget(self._pipe_group)
 
         self._refresh_preset_combo()
 
         # Output
-        out_group = QGroupBox("Output")
-        out_layout = QFormLayout(out_group)
+        self._out_group = QGroupBox("Output")
+        out_layout = QFormLayout(self._out_group)
         self._output_dir = QLineEdit(str(self._settings.value("batch/lastOutputDir", "") or ""))
         self._output_dir.textChanged.connect(self._remember_output_directory)
         self._output_dir.editingFinished.connect(self._settings.sync)
@@ -257,7 +257,7 @@ class BatchDialog(QDialog):
         out_layout.addRow("Output depth", self._bit_depth)
         self._preserve_tree = QCheckBox("Preserve subfolder structure")
         out_layout.addRow(self._preserve_tree)
-        root.addWidget(out_group)
+        root.addWidget(self._out_group)
 
         self._progress = QProgressBar()
         self._progress.setVisible(False)
@@ -338,6 +338,8 @@ class BatchDialog(QDialog):
         self._remember_input_directory(paths[0].parent, selected_folder=False)
 
     def _add_files(self) -> None:
+        if self._busy():
+            return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add input images", self._input_start_directory(), image_file_filters()
         )
@@ -346,6 +348,8 @@ class BatchDialog(QDialog):
         self._receive_files([Path(p) for p in paths])
 
     def _pick_folder(self) -> None:
+        if self._busy():
+            return
         folder = QFileDialog.getExistingDirectory(self, "Add input folder", self._input_start_directory())
         if folder:
             path = Path(folder)
@@ -354,6 +358,8 @@ class BatchDialog(QDialog):
             self._remember_input_directory(path, selected_folder=self._input_folder is not None)
 
     def _pick_output(self) -> None:
+        if self._busy():
+            return
         directory = Path(self._input_start_directory()).expanduser()
         while not directory.is_dir() and directory.parent != directory:
             directory = directory.parent
@@ -658,7 +664,7 @@ class BatchDialog(QDialog):
             if reply != QMessageBox.StandardButton.Yes:
                 return
 
-        self._run_btn.setEnabled(False)
+        self._set_running(True)
         self._progress.setVisible(True)
         self._progress.setMaximum(len(paths))
         self._progress.setValue(0)
@@ -677,7 +683,13 @@ class BatchDialog(QDialog):
         self._worker.finished_ok.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
-        self._running_cursor.set(True)
+
+    def _set_running(self, running: bool) -> None:
+        self._running_cursor.set(running)
+        self._in_group.setEnabled(not running)
+        self._pipe_group.setEnabled(not running)
+        self._out_group.setEnabled(not running)
+        self._run_btn.setEnabled(not running)
 
     def _on_progress(self, current: int, total: int, message: str) -> None:
         self._progress.setMaximum(max(total, 1))
@@ -685,8 +697,7 @@ class BatchDialog(QDialog):
         self._status.setText(f"Processing {message} ({current}/{total})")
 
     def _on_finished(self, result: object) -> None:
-        self._running_cursor.set(False)
-        self._run_btn.setEnabled(True)
+        self._set_running(False)
         r = result  # type: BatchResult
         msg = f"Processed {r.processed} image(s)."
         if r.failed:
@@ -701,13 +712,18 @@ class BatchDialog(QDialog):
             QMessageBox.information(self, "Batch complete", msg)
 
     def _on_failed(self, message: str) -> None:
-        self._running_cursor.set(False)
-        self._run_btn.setEnabled(True)
+        self._set_running(False)
         self._status.setText("Batch failed")
         QMessageBox.critical(self, "Batch failed", message)
 
+    def reject(self) -> None:
+        if self._busy():
+            QMessageBox.warning(self, "Batch", "Wait for the batch to finish before closing.")
+            return
+        super().reject()
+
     def closeEvent(self, event) -> None:
-        if self._worker and self._worker.isRunning():
+        if self._busy():
             QMessageBox.warning(self, "Batch", "Wait for the batch to finish before closing.")
             event.ignore()
             return

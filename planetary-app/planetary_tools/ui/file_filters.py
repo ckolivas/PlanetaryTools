@@ -25,6 +25,7 @@ def image_file_filters() -> str:
 
 def save_path_for_filter(path: str, selected_filter: str) -> str:
     """Make an image filename agree with a specific chosen output format."""
+    known = set(supported_extensions())
     for label, extensions in (
         ("PNG", (".png",)),
         ("JPEG", (".jpg", ".jpeg")),
@@ -32,7 +33,11 @@ def save_path_for_filter(path: str, selected_filter: str) -> str:
     ):
         if selected_filter.startswith(label):
             result = Path(path)
-            return str(result if result.suffix.lower() in extensions
-                       else result.with_suffix(extensions[0]))
+            suffix = result.suffix.lower()
+            if suffix in extensions:
+                return str(result)
+            if suffix in known:
+                return str(result.with_suffix(extensions[0]))
+            return f"{result}{extensions[0]}"
     # All Files deliberately lets the filename determine the encoder.
     return path

@@ -2052,11 +2052,26 @@ class LevelsDialog(_FilterDialog):
             self._editing_channel = new_ch
         self._load_channel_into_spins(new_ch)
         self._refresh_channel_readouts()
-        self.params_changed.emit()
 
     def _on_level_spin_changed(self) -> None:
         if self._loading_channel:
             return
+        step = self._in_min.singleStep()
+        if self._in_min.value() >= self._in_max.value():
+            self._loading_channel = True
+            try:
+                if self.sender() is self._in_max:
+                    val = max(0.0, self._in_max.value() - step)
+                    self._in_min.setValue(val)
+                    if self._in_max.value() <= self._in_min.value():
+                        self._in_max.setValue(min(100.0, self._in_min.value() + step))
+                else:
+                    val = min(100.0, self._in_min.value() + step)
+                    self._in_max.setValue(val)
+                    if self._in_min.value() >= self._in_max.value():
+                        self._in_min.setValue(max(0.0, self._in_max.value() - step))
+            finally:
+                self._loading_channel = False
         self._store_spins_in_channel(self._editing_channel)
         self.params_changed.emit()
 
@@ -2136,11 +2151,14 @@ class LevelsDialog(_FilterDialog):
         if self._input_data is None:
             return
         self._store_spins_in_channel(self._editing_channel)
+        lum = dict(self._channel_params["L"])
         with busy_cursor():
-            self._channel_params = auto_balance_levels(
+            balanced = auto_balance_levels(
                 self._input_data,
                 is_grayscale=self._is_grayscale,
             )
+        balanced["L"] = lum
+        self._channel_params = balanced
         self._load_channel_into_spins(self._editing_channel)
         self._notify_params_changed(immediate=True)
 
@@ -2446,7 +2464,6 @@ def edit_filter_params(
         | Qt.WindowType.WindowTitleHint
         | Qt.WindowType.WindowCloseButtonHint
     )
-    dlg.setModal(False)
     dlg.setMinimumWidth(FILTER_PANEL_WIDTH)
     layout = QVBoxLayout(dlg)
     form = QFormLayout()
@@ -2536,7 +2553,6 @@ def edit_filter_params(
             widgets["target_noise"].setEnabled(checked)
             widgets["target_contrast"].setEnabled(checked)
             _sync_step_per_channel(widgets, checked, is_grayscale)
-            preset_combo.setEnabled(not checked)
 
         auto_box.toggled.connect(_sync_wavelet_auto)
         per_channel.toggled.connect(lambda _: _sync_wavelet_auto(auto_box.isChecked()))
@@ -2642,7 +2658,6 @@ def edit_filter_params(
             widgets["target_noise"].setEnabled(checked)
             widgets["target_contrast"].setEnabled(checked)
             _sync_step_per_channel(widgets, checked, is_grayscale)
-            preset_combo.setEnabled(not checked)
 
         auto_box.toggled.connect(_sync_deconv_auto)
         per_channel.toggled.connect(lambda _: _sync_deconv_auto(auto_box.isChecked()))
@@ -3153,6 +3168,9 @@ def edit_filter_params(
             saved_on = "_use_saved_psf" in widgets and widgets["_use_saved_psf"].isChecked()
             auto_box.setEnabled(not saved_on)
             widgets["_chosen_moons"].setEnabled(not checked and not saved_on)
+            ok_btn = widgets.get("_ok_btn")
+            if ok_btn is not None:
+                ok_btn.setEnabled(bool(saved_on or checked or picks))
 
         if "_use_saved_psf" in widgets:
             widgets["_use_saved_psf"].toggled.connect(
@@ -3234,6 +3252,9 @@ def edit_filter_params(
     buttons.accepted.connect(dlg.accept)
     buttons.rejected.connect(dlg.reject)
     layout.addWidget(buttons)
+    if filter_id == "optical_correction":
+        widgets["_ok_btn"] = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        widgets["_sync_auto"](widgets["auto"].isChecked())
 
     if dlg.exec() != dlg.DialogCode.Accepted:
         return None

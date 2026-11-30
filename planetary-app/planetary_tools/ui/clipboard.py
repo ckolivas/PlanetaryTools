@@ -18,7 +18,8 @@ def qimage_from_document(doc: ImageDocument) -> QImage:
     srgb = np.clip(linear_to_srgb(doc.data), 0.0, 1.0)
     height, width = srgb.shape[:2]
     rgba = np.empty((height, width, 4), dtype=np.uint16)
-    rgba[..., :3] = (srgb * 65535.0 + 0.5).astype(np.uint16)  # As save_image rounds.
+    samples = (srgb * 65535.0 + 0.5).astype(np.uint16)  # As save_image rounds.
+    rgba[..., :3] = samples[..., None] if samples.ndim == 2 else samples[..., :3]
     rgba[..., 3] = 65535
     image = QImage(rgba.data, width, height, rgba.strides[0], QImage.Format.Format_RGBX64)
     # QImage borrows the buffer: copy it before ``rgba`` is freed.

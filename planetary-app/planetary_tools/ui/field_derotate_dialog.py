@@ -239,6 +239,7 @@ class FieldDerotateDialog(QDialog):
         QShortcut(QKeySequence.StandardKey.Delete, self._table).activated.connect(
             self._remove
         )
+        self._files_group = files
         root.addWidget(files)
 
         opts = QGroupBox("Match")
@@ -315,6 +316,7 @@ class FieldDerotateDialog(QDialog):
             lambda _index: remember_output_option("alignDepth", self._bit_depth.currentData())
         )
         ouf.addRow("Bit depth", self._bit_depth)
+        self._out_group = out
         root.addWidget(out)
 
         self._progress = QProgressBar()
@@ -474,6 +476,8 @@ class FieldDerotateDialog(QDialog):
             self._status.setText("Match options changed. Run Estimate again.")
 
     def _set_reference(self) -> None:
+        if self._busy():
+            return
         row = self._table.currentRow()
         if row < 0 or row >= len(self._rows):
             QMessageBox.information(
@@ -520,10 +524,13 @@ class FieldDerotateDialog(QDialog):
     def _set_running(self, running: bool) -> None:
         # Estimating and running have no cancel, so the hourglass shows until it ends.
         self._running_cursor.set(running)
+        self._files_group.setEnabled(not running)
         self._derotate.setEnabled(not running)
         self._max_angle.setEnabled(not running and self._derotate.isChecked())
         self._mask_enabled.setEnabled(not running)
         self._mask_percent.setEnabled(not running and self._mask_enabled.isChecked())
+        self._subpixel.setEnabled(not running)
+        self._out_group.setEnabled(not running)
         self._progress.setVisible(running)
         self._update_action_buttons(running=running)
 
@@ -635,10 +642,19 @@ class FieldDerotateDialog(QDialog):
         self._status.setText(f"{message} ({current}/{total})")
 
     def _on_failed(self, message: str) -> None:
-        self._estimated = False
+        if isinstance(self._worker, _EstimateWorker):
+            self._estimated = False
         self._set_running(False)
         self._status.setText("Failed")
         QMessageBox.critical(self, "Derotate/Align", message)
+
+    def reject(self) -> None:
+        if self._busy():
+            QMessageBox.warning(
+                self, "Derotate/Align", "Wait for the run to finish before closing."
+            )
+            return
+        super().reject()
 
     def closeEvent(self, event) -> None:
         if self._busy():

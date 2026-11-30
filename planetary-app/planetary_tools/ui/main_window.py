@@ -789,18 +789,18 @@ class MainWindow(QMainWindow):
             return label.removesuffix("…").removesuffix("...").strip().casefold()
 
         for menu in (file_menu, edit_menu, enhance_menu, colours_menu, tools_menu,
-                     view_menu, help_menu):
+                     help_menu):
             actions = menu.actions()
             ordered: list[QAction] = []
             group: list[QAction] = []
             for action in actions:
                 if action.isSeparator():
-                    ordered.extend(sorted(group, key=label_key))
+                    ordered.extend(group if self._undo_act in group else sorted(group, key=label_key))
                     ordered.append(action)
                     group = []
                 else:
                     group.append(action)
-            ordered.extend(sorted(group, key=label_key))
+            ordered.extend(group if self._undo_act in group else sorted(group, key=label_key))
             for action in actions:
                 menu.removeAction(action)
             menu.addActions(ordered)
@@ -1243,6 +1243,9 @@ class MainWindow(QMainWindow):
         self._update_actions()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._guard_filter_dialog("Close", self.close):
+            event.ignore()
+            return
         if self._confirm_unsaved_changes("before closing"):
             self._on_filter_dock_closed()
             event.accept()
@@ -1653,6 +1656,13 @@ class MainWindow(QMainWindow):
             "RGB Decompose to Files", self._run_rgb_decompose
         ):
             return
+        if self._document.is_grayscale or self._document.data.ndim != 3:
+            QMessageBox.information(
+                self,
+                "RGB Decompose to Files",
+                "This filter requires an RGB image.",
+            )
+            return
         selected_filter = self._default_save_as_filter()
         path, selected = QFileDialog.getSaveFileName(
             self,
@@ -1944,6 +1954,11 @@ class MainWindow(QMainWindow):
             self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
+        self._status.showMessage(
+            f"{self._document.width}×{self._document.height}  "
+            f"{'Greyscale' if self._document.is_grayscale else 'RGB'}  "
+            f"32-bit float linear"
+        )
 
     def _redo_action(self) -> None:
         if self._document is None:
@@ -1962,6 +1977,11 @@ class MainWindow(QMainWindow):
             self._canvas.refresh()
         self._update_undo_actions()
         self.setWindowTitle(f"Planetary Tools — {self._document.title()}")
+        self._status.showMessage(
+            f"{self._document.width}×{self._document.height}  "
+            f"{'Greyscale' if self._document.is_grayscale else 'RGB'}  "
+            f"32-bit float linear"
+        )
 
     @staticmethod
     def _applied_operation(label: str, filter_id: str | None, params: dict) -> AppliedOperation:

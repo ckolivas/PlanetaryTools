@@ -116,8 +116,9 @@ class ScaleImageDialog(QDialog):
             "interpolation": self.interpolation(),
         }
 
-    def _on_aspect_toggled(self, _enabled: bool) -> None:
-        if self._aspect.isChecked():
+    def _on_aspect_toggled(self, enabled: bool) -> None:
+        self._percent.setEnabled(enabled)
+        if enabled:
             self._sync_from_width()
 
     def _on_percent_changed(self, value: float) -> None:
@@ -141,8 +142,6 @@ class ScaleImageDialog(QDialog):
                 ratio = self._orig_h / self._orig_w
                 self._height.setValue(max(1, round(value * ratio)))
                 self._percent.setValue(value / self._orig_w * 100.0)
-            else:
-                self._percent.setValue(value / self._orig_w * 100.0)
         finally:
             self._syncing = False
 
@@ -154,8 +153,6 @@ class ScaleImageDialog(QDialog):
             if self._aspect.isChecked():
                 ratio = self._orig_w / self._orig_h
                 self._width.setValue(max(1, round(value * ratio)))
-                self._percent.setValue(value / self._orig_h * 100.0)
-            else:
                 self._percent.setValue(value / self._orig_h * 100.0)
         finally:
             self._syncing = False
