@@ -19,7 +19,7 @@ from planetary_tools.core.noise import (
     estimate_texture_scale,
     is_chromatic,
 )
-from planetary_tools.filters.adaptive_deconv import adaptive_deconvolution
+from planetary_tools.filters.adaptive_deconv import MAX_AMOUNT, adaptive_deconvolution
 from planetary_tools.filters.colour_matrix import (
     IDENTITY_MATRIX,
     apply_colour_matrix,
@@ -166,9 +166,11 @@ class AdaptiveDeconvDef(FilterDef):
     def apply(self, data: np.ndarray, is_grayscale: bool, params: dict[str, Any]) -> np.ndarray:
         amounts = channel_amounts(params, is_grayscale)
         luminance = params.get("luminance", True) and not is_grayscale and amounts is None
+        # Steps and presets saved before the limit can hold larger amounts.
         return adaptive_deconvolution(
             data, is_grayscale,
-            params.get("amount", 10.0) if amounts is None else amounts,
+            min(params.get("amount", 10.0), MAX_AMOUNT) if amounts is None
+            else [min(amount, MAX_AMOUNT) for amount in amounts],
             params.get("adaptive", True),
             luminance=luminance,
         )

@@ -15,9 +15,11 @@ from planetary_tools.core.noise import (
     estimate_texture_scale,
     is_chromatic,
 )
-from planetary_tools.filters.adaptive_deconv import _PreparedDeconvolution
+from planetary_tools.filters.adaptive_deconv import (
+    MAX_AMOUNT as _MAX_AMOUNT,
+    _PreparedDeconvolution,
+)
 
-_MAX_AMOUNT = 100.0
 _STEP = 0.1
 _EPS = 1e-6
 # First trial amount, in 0.1 steps; later ones follow the measured slope.

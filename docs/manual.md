@@ -374,7 +374,7 @@ Apply a sharpening/deconvolution step with an adjustable Amount. This can be use
 
 ### Amount and targets
 
-Increasing Amount strengthens the effect. Auto searches for an amount without exceeding the selected noise and brightness-increase constraints.
+Increasing Amount strengthens the effect, up to a maximum of 100. Presets and batch steps saved with a larger amount are applied at 100. Auto searches for an amount without exceeding the selected noise and brightness-increase constraints.
 
 ### Finalising sharpening
 

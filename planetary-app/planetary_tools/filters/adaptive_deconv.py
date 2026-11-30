@@ -9,6 +9,8 @@ from scipy.ndimage import convolve, uniform_filter
 
 from planetary_tools.core.colour import linear_luminance
 
+MAX_AMOUNT = 100.0
+
 # Moffat PSF (gamma=1, beta=2, 5x5)
 _GAMMA = 1.0
 _BETA = 2.0

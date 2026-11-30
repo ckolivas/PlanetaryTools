@@ -35,6 +35,7 @@ from planetary_tools.core.presets import (
     save_last_params,
     save_presets,
 )
+from planetary_tools.filters.adaptive_deconv import MAX_AMOUNT as ADAPTIVE_MAX_AMOUNT
 from planetary_tools.filters.colour_matrix import IDENTITY_MATRIX
 from planetary_tools.filters.deglow import DEGLOW_CONTROLS
 from planetary_tools.filters.levels import (
@@ -1510,8 +1511,8 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
 
         fdef = FILTERS[self.filter_id]
         self.amount = self._add_double(
-            "Amount", fdef.default_params["amount"], 0.0, 1000.0, step=0.1, decimals=1,
-            power=3,
+            "Amount", fdef.default_params["amount"], 0.0, ADAPTIVE_MAX_AMOUNT,
+            step=0.1, decimals=1, power=2,
         )
         self.adaptive = QCheckBox("Contrast Adaptive")
         self.adaptive.setToolTip(
@@ -2577,7 +2578,7 @@ def edit_filter_params(
             widgets[key] = spin
     elif filter_id == "adaptive_deconv":
         amount = DoubleSpinBox()
-        amount.setRange(0.0, 100.0)
+        amount.setRange(0.0, ADAPTIVE_MAX_AMOUNT)
         amount.setDecimals(1)
         amount.setSingleStep(0.1)
         amount.setValue(params.get("amount", fdef.default_params["amount"]))
