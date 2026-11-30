@@ -43,6 +43,7 @@ detection params so brightness-only preview updates are instant.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -174,10 +175,11 @@ def _planet_seed(
     labels, count = ndimage.label(seed)
     if count == 0:
         return empty, 0.0
-    sizes = np.asarray(ndimage.sum(seed, labels, range(1, count + 1)))
-    keep = np.flatnonzero(sizes >= _PLANET_PIECE_FRAC * sizes.max()) + 1
-    planet = np.isin(labels, keep)
-    area = float(planet.sum())
+    sizes = np.bincount(labels.ravel())[1:]
+    keep_lut = np.zeros(count + 1, dtype=bool)
+    keep_lut[1:] = sizes >= _PLANET_PIECE_FRAC * sizes.max()
+    planet = keep_lut[labels]
+    area = float(np.count_nonzero(planet))
     if area < _MIN_PLANET_AREA:
         return empty, 0.0
     return planet, float(np.sqrt(area / np.pi))
@@ -213,12 +215,30 @@ def _auto_exclusion(
         float(sky_high + 3.0 * (sky_high - sky_median)),
         _AUTO_MARGIN_GLOW_FLOOR * float(lum.max()),
     )
+    pad = float(np.ceil(3.5 * _RESIDUAL_SMOOTH_SIGMA))
+    ys = np.flatnonzero(fallback.any(axis=1))
+    xs = np.flatnonzero(fallback.any(axis=0))
+    if ys.size and xs.size:
+        margin_px = _AUTO_MARGIN_OPEN_SIZE + int(pad) + 1
+        h, w = lum.shape
+        y0, y1 = max(0, int(ys[0]) - margin_px), min(h, int(ys[-1]) + 1 + margin_px)
+        x0, x1 = max(0, int(xs[0]) - margin_px), min(w, int(xs[-1]) + 1 + margin_px)
+        if (y1 - y0) * (x1 - x0) * 5 < h * w * 3:
+            lum_c = lum[y0:y1, x0:x1]
+            pl_c = planet[y0:y1, x0:x1]
+            fb_c = fallback[y0:y1, x0:x1]
+            broad_c = ndimage.grey_opening(lum_c, size=_AUTO_MARGIN_OPEN_SIZE)
+            halo_c = ndimage.binary_propagation(pl_c, mask=pl_c | ((broad_c > threshold) & fb_c))
+            halo_c = ndimage.binary_fill_holes(halo_c)
+            local_c = ndimage.distance_transform_edt(~halo_c) <= pad
+            out = np.zeros_like(fallback)
+            out[y0:y1, x0:x1] = ((distance[y0:y1, x0:x1] <= _AUTO_MARGIN_MIN_PX) | local_c) & fb_c
+            return out
     broad = ndimage.grey_opening(lum, size=_AUTO_MARGIN_OPEN_SIZE)
     halo = ndimage.binary_propagation(
         planet, mask=planet | ((broad > threshold) & fallback),
     )
     halo = ndimage.binary_fill_holes(halo)
-    pad = float(np.ceil(3.5 * _RESIDUAL_SMOOTH_SIGMA))
     local = ndimage.distance_transform_edt(~halo) <= pad
     return ((distance <= _AUTO_MARGIN_MIN_PX) | local) & fallback
 
@@ -255,25 +275,25 @@ def _planet_exclusion(
     return distance <= margin, r_eq
 
 
-def _exclusion_zones(
+def _exclusion_zones_with_planet(
     lum: np.ndarray, planet_floor: float, margin: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Exclusion zone, and the Auto fringe of it where compact moons may still be found.
-
-    Auto's glow-following mask ends at a brightness threshold, so a moon embedded
-    in the faint outer glow can sit right on its edge (Enceladus below Saturn's
-    rings on EnceladusTest.png). Beyond the fixed minimum core, such a moon is
-    kept if it is compact against the local glow. Manual margins are exact.
-    """
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     planet, r_eq = _planet_seed(lum, planet_floor)
     none = np.zeros(lum.shape, dtype=bool)
     if r_eq <= 0.0:
-        return none, none
+        return none, none, planet
     distance = ndimage.distance_transform_edt(~planet)
     if margin > 0.0:
-        return distance <= margin, none
+        return distance <= margin, none, planet
     exclusion = _auto_exclusion(lum, planet, distance, r_eq)
-    return exclusion, exclusion & (distance > _AUTO_MARGIN_MIN_PX)
+    return exclusion, exclusion & (distance > _AUTO_MARGIN_MIN_PX), planet
+
+
+def _exclusion_zones(
+    lum: np.ndarray, planet_floor: float, margin: float
+) -> tuple[np.ndarray, np.ndarray]:
+    exclusion, fringe, _ = _exclusion_zones_with_planet(lum, planet_floor, margin)
+    return exclusion, fringe
 
 
 def _measure_compact_fwhm(lum: np.ndarray, y: int, x: int) -> tuple[float, float]:
@@ -474,6 +494,17 @@ def _selected_detection(
                          peak_l=float(lum[y0:y1, x0:x1].max()), fwhm=fwhm)
 
 
+def _near_exclusion(exclusion: np.ndarray, y: int, x: int, max_dist: float) -> bool:
+    h, w = exclusion.shape
+    r = int(np.ceil(max_dist))
+    y0, y1 = max(0, y - r), min(h, y + r + 1)
+    x0, x1 = max(0, x - r), min(w, x + r + 1)
+    ey, ex = np.nonzero(exclusion[y0:y1, x0:x1])
+    if not ey.size:
+        return False
+    return float(np.min((ey + y0 - y) ** 2 + (ex + x0 - x) ** 2)) <= max_dist * max_dist
+
+
 def detect_moons(
     lum: np.ndarray,
     *,
@@ -483,30 +514,29 @@ def detect_moons(
     planet_floor: float = DEFAULT_PLANET_FLOOR,
     selected: tuple[tuple[float, float], ...] = (),
 ) -> tuple[list[MoonDetection], np.ndarray]:
-    """Detect compact faint sources outside the planet exclusion zone.
-
-    ``selected`` (x, y) points are moons the user chose: they come first and
-    are kept whatever their strength or place, the strongest detections
-    filling the remaining ``max_moons`` places.
-
-    Returns the detections and the boolean exclusion zone, inside which the
-    filter must leave pixels bit-identical.
-    """
     h, w = lum.shape
-    exclusion, fringe = _exclusion_zones(lum, planet_floor, planet_margin)
-    if bool((exclusion & ~fringe).all()) and not selected:
-        return [], exclusion
-    # Distance outside the exclusion: glow knots peak on this rim.
-    outside = ndimage.distance_transform_edt(~exclusion)
-
     small_w = max(1, w // _DOWNSAMPLE)
     small_h = max(1, h // _DOWNSAMPLE)
-    small = _resample(lum, small_w, small_h)
-    bg = _resample(ndimage.median_filter(small, size=_BG_KERNEL_SMALL), w, h)
+
+    def _compute_bg() -> np.ndarray:
+        small = _resample(lum, small_w, small_h)
+        return _resample(ndimage.median_filter(small, size=_BG_KERNEL_SMALL), w, h)
+
+    if lum.size >= 250_000:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            bg_future = pool.submit(_compute_bg)
+            exclusion, fringe, planet = _exclusion_zones_with_planet(lum, planet_floor, planet_margin)
+            if bool((exclusion & ~fringe).all()) and not selected:
+                bg_future.cancel()
+                return [], exclusion
+            bg = bg_future.result()
+    else:
+        exclusion, fringe, planet = _exclusion_zones_with_planet(lum, planet_floor, planet_margin)
+        if bool((exclusion & ~fringe).all()) and not selected:
+            return [], exclusion
+        bg = _compute_bg()
 
     residual = np.clip(lum - bg, 0.0, None)
-    # Measure the original residual: cutting a halo at the exclusion rim
-    # before smoothing creates artificial compact peaks and distorts FWHM.
     smooth = ndimage.gaussian_filter(residual, _RESIDUAL_SMOOTH_SIGMA)
 
     smooth_small = _resample(smooth, small_w, small_h)
@@ -528,8 +558,6 @@ def detect_moons(
     detections: list[MoonDetection] = []
     for y, x in zip(ys.tolist(), xs.tolist()):
         if fringe[y, x]:
-            # Inside the glow only compact, round sources qualify: no trailed
-            # exemption, and nothing as broad as the glow-hug rejection width.
             fx, fy = _measure_compact_fwhm(lum, y, x)
             fwhm = 0.5 * (fx + fy)
             if not (_FWHM_MIN <= fwhm < _GLOW_HUG_MIN_FWHM):
@@ -544,7 +572,7 @@ def detect_moons(
             if (max(fx, fy) > _MAX_ELONGATION * max(min(fx, fy), 1.0)
                     and float(snr[y, x]) < _TRAILED_MIN_SNR):
                 continue
-            if fwhm >= _GLOW_HUG_MIN_FWHM and float(outside[y, x]) <= _GLOW_HUG_PX:
+            if fwhm >= _GLOW_HUG_MIN_FWHM and _near_exclusion(exclusion, y, x, _GLOW_HUG_PX):
                 continue
         y0, y1 = max(0, y - 2), min(h, y + 3)
         x0, x1 = max(0, x - 2), min(w, x + 3)
@@ -553,7 +581,6 @@ def detect_moons(
             MoonDetection(y=y, x=x, snr=float(snr[y, x]), peak_l=peak_l, fwhm=fwhm)
         )
     chosen: list[MoonDetection] = []
-    planet = _planet_seed(lum, planet_floor)[0] if selected else None
     for x, y in selected:
         d = _selected_detection(lum, smooth, snr, exclusion, detections,
                                 float(x), float(y), planet)
@@ -562,8 +589,6 @@ def detect_moons(
     rest = sorted((d for d in detections if d not in chosen),
                   key=lambda d: d.snr, reverse=True)
     detections = chosen + rest[: max(0, int(max_moons) - len(chosen))]
-    # Open the exclusion only over each kept fringe or selected moon's own
-    # disk, so the surrounding glow stays bit-identical.
     carved = [d for d in detections if exclusion[d.y, d.x]]
     if carved:
         exclusion = exclusion.copy()
@@ -691,19 +716,62 @@ def moon_enhance(
     target_l = float(brightness_pct) / 100.0
     if not detections or target_l <= 0.0:
         return arr.copy()
-    gain = _gain_field(
-        lum.shape, detections, target_l, radius_scale, max_gain,
-        retain_relative_brightness, pseudo_relative_brightness,
-    )
-    # Hard guarantee: gain tails from moons near the margin must not lift the
-    # planet or its glow.
-    gain[exclusion] = 1.0
-    # The target is luminance, so a coloured moon's strongest channel could
-    # pass 100%. Cap the common gain there instead of clipping, keeping hue;
-    # pixels already at or above 100% are left as they are.
-    channel_max = arr if arr.ndim == 2 else arr.max(axis=-1)
-    with np.errstate(divide="ignore"):
-        np.minimum(gain, np.maximum(1.0 / channel_max, 1.0), out=gain)
-    if arr.ndim == 2:
-        return arr * gain
-    return arr * gain[..., None]
+    h, w = lum.shape
+    brightest_peak = max((det.peak_l for det in detections), default=0.0)
+    patches: list[tuple[int, int, int, int, MoonDetection, float, float]] = []
+    for det in detections:
+        peak = det.peak_l
+        if retain_relative_brightness:
+            peak = (np.sqrt(max(det.peak_l, 0.0) * brightest_peak)
+                    if pseudo_relative_brightness else brightest_peak)
+        g = float(np.clip(target_l / max(peak, 1e-12), 1.0, max_gain))
+        if g <= 1.0:
+            continue
+        sigma = max(_MIN_MASK_SIGMA, det.fwhm * _FWHM_TO_SIGMA * radius_scale)
+        radius = int(np.ceil(3.5 * sigma))
+        patches.append((
+            max(0, det.y - radius), min(h, det.y + radius + 1),
+            max(0, det.x - radius), min(w, det.x + radius + 1),
+            det, g, sigma,
+        ))
+    out = arr.copy()
+    if not patches:
+        return out
+    # Merge overlapping moon patches into disjoint bounding boxes so gain==1.0
+    # sky/planet pixels are never touched.
+    groups: list[list] = []
+    for p in patches:
+        y0, y1, x0, x1 = p[:4]
+        merged_box = [y0, y1, x0, x1, [p]]
+        kept = []
+        for grp in groups:
+            if not (grp[1] <= merged_box[0] or merged_box[1] <= grp[0]
+                    or grp[3] <= merged_box[2] or merged_box[3] <= grp[2]):
+                merged_box[0] = min(merged_box[0], grp[0])
+                merged_box[1] = max(merged_box[1], grp[1])
+                merged_box[2] = min(merged_box[2], grp[2])
+                merged_box[3] = max(merged_box[3], grp[3])
+                merged_box[4].extend(grp[4])
+            else:
+                kept.append(grp)
+        kept.append(merged_box)
+        groups = kept
+    for gy0, gy1, gx0, gx1, items in groups:
+        gain = np.ones((gy1 - gy0, gx1 - gx0), dtype=np.float32)
+        for y0, y1, x0, x1, det, g, sigma in items:
+            yy = np.arange(y0, y1, dtype=np.float32) - det.y
+            xx = np.arange(x0, x1, dtype=np.float32) - det.x
+            r2 = yy[:, None] ** 2 + xx[None, :] ** 2
+            local = 1.0 + (g - 1.0) * np.exp(-r2 / (2.0 * sigma * sigma))
+            sub = gain[y0 - gy0 : y1 - gy0, x0 - gx0 : x1 - gx0]
+            np.maximum(sub, local, out=sub)
+        gain[exclusion[gy0:gy1, gx0:gx1]] = 1.0
+        sub_arr = arr[gy0:gy1, gx0:gx1]
+        channel_max = sub_arr if arr.ndim == 2 else sub_arr.max(axis=-1)
+        with np.errstate(divide="ignore"):
+            np.minimum(gain, np.maximum(1.0 / channel_max, 1.0), out=gain)
+        if arr.ndim == 2:
+            out[gy0:gy1, gx0:gx1] = sub_arr * gain
+        else:
+            out[gy0:gy1, gx0:gx1] = sub_arr * gain[..., None]
+    return out

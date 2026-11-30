@@ -4,6 +4,7 @@ Frequencies are percentages of axial Nyquist (100 = 0.5 cycles/pixel).
 The diagonal corners extend to sqrt(2)*100. No resampling is used to filter.
 """
 from dataclasses import dataclass
+import math
 
 import numpy as np
 from scipy import fft, ndimage
@@ -34,10 +35,14 @@ def _planes(data):
     raise ValueError('FFT Denoise requires a grayscale, RGB or RGBA image.')
 
 
+def _all_finite(arr: np.ndarray) -> bool:
+    return bool(arr.size and math.isfinite(float(arr.min())) and math.isfinite(float(arr.max())))
+
+
 def fft_denoise(data, is_grayscale=False, *, start=60., feather=40., curve=-2., auto=False):
     arr = np.asarray(data, dtype=np.float32)
     planes = _planes(arr)
-    if not planes.size or not np.isfinite(planes).all():
+    if not _all_finite(planes):
         raise ValueError('FFT Denoise requires a nonempty, finite image.')
     if auto:
         settings = auto_parameters(analyse_spectrum(arr))
@@ -48,19 +53,25 @@ def fft_denoise(data, is_grayscale=False, *, start=60., feather=40., curve=-2., 
     if start >= 141.4:
         return arr.copy()
     h, w = planes.shape[:2]
-    # Reflect rather than wrap opposite limbs. A smooth transition keeps the
-    # impulse response short; extra padding protects narrow feather settings.
     pad = int(np.clip(np.ceil(800 / max(feather, .5)), 32, 256))
     shape = (fft.next_fast_len(h + 2*pad), fft.next_fast_len(w + 2*pad))
     radius = np.hypot(fft.fftfreq(shape[0])[:, None], fft.rfftfreq(shape[1])[None, :])*200
     gain = transfer(radius, start, feather, curve).astype(np.float32)
     result = arr.copy()
     dest = result[..., None] if arr.ndim == 2 else result
+    prev_plane = None
     for c in range(planes.shape[2]):
-        plane = np.pad(planes[..., c], ((pad, shape[0]-h-pad), (pad, shape[1]-w-pad)), mode='reflect')
-        spectrum = fft.rfft2(plane)
+        src_plane = planes[..., c]
+        if prev_plane is not None and np.array_equal(
+            src_plane.view(np.uint32), prev_plane.view(np.uint32)
+        ):
+            dest[..., c] = dest[..., c - 1]
+            continue
+        prev_plane = src_plane
+        plane = np.pad(src_plane, ((pad, shape[0]-h-pad), (pad, shape[1]-w-pad)), mode='reflect')
+        spectrum = fft.rfft2(plane, workers=-1)
         spectrum *= gain
-        dest[..., c] = fft.irfft2(spectrum, s=shape)[pad:pad+h, pad:pad+w]
+        dest[..., c] = fft.irfft2(spectrum, s=shape, workers=-1, overwrite_x=True)[pad:pad+h, pad:pad+w]
     return result
 
 
@@ -79,7 +90,7 @@ def analyse_spectrum(data):
     window is for measurement only, never multiplied into the filtered image.
     """
     planes = _planes(data)
-    if not planes.size or not np.isfinite(planes).all():
+    if not _all_finite(planes):
         raise ValueError('Cannot analyse an empty or non-finite image.')
     h, w = planes.shape[:2]
     if max(h, w) > 1024:
@@ -98,28 +109,67 @@ def analyse_spectrum(data):
     if min(h, w) < 8:
         return Spectrum(frequency, np.zeros(257), 0., (h, w))
     window = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
+    win_sq = window * window
+    win_sq_sum = float(np.sum(win_sq))
     radius = np.hypot(fft.fftfreq(h)[:, None], fft.rfftfreq(w)[None, :])*200
     bins = np.minimum(np.rint(radius / MAX_FREQUENCY * 256).astype(int), 256)
-    counts = np.bincount(bins.ravel(), minlength=257)
+    bins_flat = bins.ravel()
+    counts = np.bincount(bins_flat, minlength=257)
+    nh, nw = h // 32, w // 32
+    full_weights = (
+        win_sq[:nh*32, :nw*32].reshape(nh, 32, nw, 32).sum(axis=(1, 3)).ravel()
+        if nh > 0 and nw > 0 else np.empty(0, dtype=np.float32)
+    )
+    edge_coords = [
+        (y, x)
+        for y in range(0, h - 7, 32)
+        for x in range(0, w - 7, 32)
+        if y + 32 > h or x + 32 > w
+    ]
+    edge_weights = [float(np.sum(win_sq[y:y+32, x:x+32])) for y, x in edge_coords]
+    all_weights = np.concatenate((full_weights, np.asarray(edge_weights, dtype=np.float64)))
+    scale_denom = .67448975 * np.sqrt(6)
     power = np.zeros(257)
     noise = []
+    prev_plane = None
+    prev_p = None
+    prev_n = None
     for c in range(planes.shape[2]):
         plane = planes[..., c]
-        transformed = fft.rfft2((plane-plane.mean())*window)
-        energy = np.abs(transformed)**2 / np.sum(window**2)
-        power += np.bincount(bins.ravel(), weights=energy.ravel(), minlength=257)
-        # Robust second differences reject ramps and isolated bright edges.
-        # Weight the noise estimate like the spectrum, so a black sky does not
-        # drown out noise on the planet. Tile estimates also tolerate shot noise.
-        variance, weights = [], []
-        for y in range(0, h-7, 32):
-            for x in range(0, w-7, 32):
+        if prev_plane is not None and np.array_equal(
+            plane.view(np.uint32), prev_plane.view(np.uint32)
+        ):
+            power += prev_p
+            noise.append(prev_n)
+            continue
+        prev_plane = plane
+        transformed = fft.rfft2((plane - plane.mean()) * window, workers=-1)
+        energy = (transformed.real**2 + transformed.imag**2) / win_sq_sum
+        p_c = np.bincount(bins_flat, weights=energy.ravel(), minlength=257)
+        power += p_c
+        prev_p = p_c
+        variances = []
+        if nh > 0 and nw > 0:
+            tiles = plane[:nh*32, :nw*32].reshape(nh, 32, nw, 32).transpose(0, 2, 1, 3)
+            nt = nh * nw
+            d0 = np.diff(tiles, n=2, axis=2).reshape(nt, -1)
+            d1 = np.diff(tiles, n=2, axis=3).reshape(nt, -1)
+            d = np.concatenate((d0, d1), axis=1)
+            med = np.median(d, axis=1, keepdims=True)
+            sigmas = np.median(np.abs(d - med), axis=1) / scale_denom
+            variances.append(sigmas * sigmas)
+        if edge_coords:
+            ev = []
+            for y, x in edge_coords:
                 tile = plane[y:y+32, x:x+32]
                 d = np.concatenate((np.diff(tile, n=2, axis=0).ravel(), np.diff(tile, n=2, axis=1).ravel()))
-                sigma = np.median(np.abs(d-np.median(d))) / (.67448975*np.sqrt(6))
-                variance.append(sigma*sigma)
-                weights.append(np.sum(window[y:y+32, x:x+32]**2))
-        noise.append(np.average(variance, weights=weights))
+                sigma = np.median(np.abs(d - np.median(d))) / scale_denom
+                ev.append(sigma * sigma)
+            variances.append(np.asarray(ev, dtype=np.float64))
+        all_var = np.concatenate(variances) if len(variances) > 1 else variances[0]
+        n_c = float(np.average(all_var, weights=all_weights))
+        noise.append(n_c)
+        prev_n = n_c
     valid = counts > 0
     power[valid] /= counts[valid]*planes.shape[2]
     power[~valid] = np.interp(frequency[~valid], frequency[valid], power[valid])
@@ -161,15 +211,17 @@ def auto_parameters(spectrum):
     # of the lowest frequencies.
     starts = np.concatenate((np.arange(0., 101., 2.),
                              np.arange(-2., MIN_START, -2.), [MIN_START]))
-    for start in starts:
-        for feather in (12., 20., 30., 40., 55., 75., 100.):
-            for curve in (-3., -2., -1., 0., 1., 2., 3.):
-                gain = transfer(f, start, feather, curve)
-                # Early transitions can remove useful low-frequency detail.
-                # Favour retaining a little excess over cutting below the
-                # estimated signal response when the curve cannot match both.
-                fit_weights = weights * np.where(gain < target, 4., 1.)
-                error = float(np.mean(fit_weights*(gain-target)**2))
-                if error < best[0]:
-                    best = error, start, feather, curve
+    feathers = np.array((12., 20., 30., 40., 55., 75., 100.))
+    t_base = np.clip((f[None, None, :] - starts[:, None, None]) / feathers[None, :, None], 0.0, 1.0)
+    for curve in (-3., -2., -1., 0., 1., 2., 3.):
+        bias = 2.0 ** curve
+        t = bias * t_base / (1.0 + (bias - 1.0) * t_base)
+        gain = 1.0 - t*t*t*(10.0 + t*(-15.0 + 6.0*t))
+        fit_weights = weights[None, None, :] * np.where(gain < target[None, None, :], 4., 1.)
+        errors = np.mean(fit_weights * (gain - target[None, None, :])**2, axis=2)
+        idx = int(np.argmin(errors))
+        si, fi = divmod(idx, len(feathers))
+        err = float(errors[si, fi])
+        if err < best[0]:
+            best = err, float(starts[si]), float(feathers[fi]), curve
     return dict(zip(('start', 'feather', 'curve'), map(float, best[1:])))

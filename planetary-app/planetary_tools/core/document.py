@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from planetary_tools.core.colour import linear_to_srgb
+from planetary_tools.core.colour import linear_to_srgb_uint8
 
 
 @dataclass
@@ -74,14 +74,11 @@ class ImageDocument:
     def to_display_rgb(self) -> np.ndarray:
         """8-bit sRGB array (H, W, 3) for on-screen display."""
         if self.is_grayscale:
-            g = linear_to_srgb(self.data)
+            g = linear_to_srgb_uint8(self.data)
             if g.ndim == 2:
-                rgb = np.stack([g, g, g], axis=-1)
-            else:
-                rgb = np.repeat(g[..., None], 3, axis=-1)
-        else:
-            rgb = linear_to_srgb(self.data)
-        return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+                return np.stack([g, g, g], axis=-1)
+            return np.repeat(g[..., None], 3, axis=-1)
+        return linear_to_srgb_uint8(self.data)
 
     def title(self) -> str:
         name = self.path.name if self.path else "Untitled"

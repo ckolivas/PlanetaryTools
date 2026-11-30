@@ -8,6 +8,8 @@ to the whole image; without it, the dark-sky pedestal is retained.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image
 from scipy import ndimage
@@ -81,6 +83,30 @@ def deglow(
     })
 
 
+def _max_median3(lum: np.ndarray) -> float:
+    if lum.size <= 65536:
+        return float(ndimage.median_filter(lum, size=3, mode='nearest').max())
+    thresh = float(np.percentile(lum, 99.9))
+    cand = lum >= thresh
+    if cand.any():
+        dilated = ndimage.binary_dilation(cand, structure=np.ones((3, 3), dtype=bool))
+        ys, xs = np.nonzero(dilated)
+        if ys.size * 4 < lum.size:
+            padded = np.pad(lum, 1, mode='edge')
+            nb = np.empty((9, ys.size), dtype=lum.dtype)
+            k = 0
+            for dy in range(3):
+                for dx in range(3):
+                    nb[k] = padded[ys + dy, xs + dx]
+                    k += 1
+            best = float(np.partition(nb, 4, axis=0)[4].max())
+            # Exactness invariant: outside dilated(lum>=thresh), no pixel has any 3x3
+            # neighbor >= thresh, so its 3x3 median is strictly < thresh <= best.
+            if best >= thresh:
+                return best
+    return float(ndimage.median_filter(lum, size=3, mode='nearest').max())
+
+
 def _remove_glow(
     data: np.ndarray, is_grayscale: bool = False, *,
     amount: float, radius: float, threshold: float, margin: float, feather: float,
@@ -104,8 +130,7 @@ def _remove_glow(
     lum = (colour[..., 0] if is_grayscale or colour.shape[2] == 1
            else linear_luminance(colour))
     sky = float(np.percentile(lum, 10))
-    # Suppress isolated hot pixels when measuring the subject peak.
-    peak = float(ndimage.median_filter(lum, size=3, mode='nearest').max())
+    peak = _max_median3(lum)
     if peak <= sky:
         return arr.copy()
     bright = lum >= sky + (peak - sky)*threshold/100
@@ -137,25 +162,40 @@ def _remove_glow(
     kernel = max(3, 2*int(round(radius/factor)) + 1)
     sigma = max(0.5, radius/(3*factor))
     out = planes.copy()
-    previous_source = None
-    for channel in range(colour.shape[2]):
-        source = colour[..., channel]
-        # Loaded grayscale files use R=G=B. Exactly equal source channels
-        # receive identical models and corrections under the shared mask.
-        if previous_source is not None and np.array_equal(
-            source.view(np.uint32), previous_source.view(np.uint32),
-        ):
-            out[..., channel] = out[..., channel - 1]
-            continue
-        previous_source = source
+    amount_scale = amount / 100.0
+    zero_blend = blend == 0
+
+    def _correct_channel(source: np.ndarray) -> np.ndarray:
         small = _resize(source, shape).copy()
-        # Inpainting before the median keeps bright disk/ring light out of
-        # the glow model; otherwise an ordinary blur creates dark edge halos.
         small[excluded] = small[tuple(nearest[:, excluded])]
         background = ndimage.median_filter(small, size=kernel, mode='nearest')
         background = ndimage.gaussian_filter(background, sigma=sigma, mode='nearest')
         pedestal = float(np.percentile(background[~excluded], 10))
         glow = np.maximum(_resize(background, (h, w)) - pedestal, 0)
-        corrected = np.maximum(source - glow*blend*(amount/100), np.minimum(source, 0))
-        out[..., channel] = np.where(blend == 0, source, corrected)
+        corrected = np.maximum(source - glow * blend * amount_scale, np.minimum(source, 0))
+        return np.where(zero_blend, source, corrected)
+
+    unique_channels: list[tuple[int, np.ndarray]] = []
+    copy_from: dict[int, int] = {}
+    previous_source = None
+    for channel in range(colour.shape[2]):
+        source = colour[..., channel]
+        if previous_source is not None and np.array_equal(
+            source.view(np.uint32), previous_source.view(np.uint32),
+        ):
+            copy_from[channel] = channel - 1
+            continue
+        previous_source = source
+        unique_channels.append((channel, source))
+
+    if len(unique_channels) > 1 and h * w >= 250_000:
+        with ThreadPoolExecutor(max_workers=len(unique_channels)) as pool:
+            futures = [(ch, pool.submit(_correct_channel, src)) for ch, src in unique_channels]
+            for ch, fut in futures:
+                out[..., ch] = fut.result()
+    else:
+        for ch, src in unique_channels:
+            out[..., ch] = _correct_channel(src)
+    for ch, src_ch in copy_from.items():
+        out[..., ch] = out[..., src_ch]
     return out[..., 0] if arr.ndim == 2 else out

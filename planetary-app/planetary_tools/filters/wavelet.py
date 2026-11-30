@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from planetary_tools.core.colour import linear_luminance, linear_to_srgb, srgb_to_linear
+from planetary_tools.core.colour import (
+    _TRANSFER_BLOCK_SIZE,
+    _transfer_block,
+    linear_luminance,
+    linear_to_srgb,
+    srgb_to_linear,
+)
 
 NUM_SCALES = 3
 # Sharpen decomposes one level further (fine/medium/coarse/chunky).
@@ -21,6 +29,9 @@ _UNSHARP_STD = 16.0
 _DETAIL_MIDPOINT = 0.5
 
 
+_BLUR_STRIP_ROWS = 64
+
+
 def _wavelet_blur_1d_horizontal(channel: np.ndarray, radius: float) -> np.ndarray:
     """One horizontal pass of gegl:wavelet-blur-1d (HAT, weights 0.25/0.5/0.25)."""
     r = int(np.ceil(radius))
@@ -28,13 +39,32 @@ def _wavelet_blur_1d_horizontal(channel: np.ndarray, radius: float) -> np.ndarra
         return np.asarray(channel, dtype=np.float64)
 
     arr = np.asarray(channel, dtype=np.float64)
-    _, width = arr.shape
-    padded = np.pad(arr, ((0, 0), (r, r)), mode="edge")
-    return (
-        0.25 * padded[:, :width]
-        + 0.5 * padded[:, r:r + width]
-        + 0.25 * padded[:, 2 * r:2 * r + width]
-    )
+    height, width = arr.shape
+    out = np.empty((height, width), dtype=np.float64)
+    if width <= 2 * r:
+        padded = np.pad(arr, ((0, 0), (r, r)), mode="edge")
+        return (
+            0.25 * padded[:, :width]
+            + 0.5 * padded[:, r : r + width]
+            + 0.25 * padded[:, 2 * r : 2 * r + width]
+        )
+    buf = np.empty((_BLUR_STRIP_ROWS, width), dtype=np.float64)
+    for y0 in range(0, height, _BLUR_STRIP_ROWS):
+        y1 = min(y0 + _BLUR_STRIP_ROWS, height)
+        s = arr[y0:y1]
+        o = out[y0:y1]
+        t = buf[: y1 - y0]
+        # Left term (0.25 * L)
+        np.multiply(s[:, :1], 0.25, out=o[:, :r])
+        np.multiply(s[:, : width - r], 0.25, out=o[:, r:])
+        # Center term (+ 0.5 * C)
+        np.multiply(s, 0.5, out=t)
+        o += t
+        # Right term (+ 0.25 * R)
+        np.multiply(s[:, r:], 0.25, out=t[:, : width - r])
+        np.multiply(s[:, -1:], 0.25, out=t[:, width - r :])
+        o += t
+    return out
 
 
 def _wavelet_blur_1d_vertical(channel: np.ndarray, radius: float) -> np.ndarray:
@@ -44,13 +74,41 @@ def _wavelet_blur_1d_vertical(channel: np.ndarray, radius: float) -> np.ndarray:
         return np.asarray(channel, dtype=np.float64)
 
     arr = np.asarray(channel, dtype=np.float64)
-    height, _ = arr.shape
-    padded = np.pad(arr, ((r, r), (0, 0)), mode="edge")
-    return (
-        0.25 * padded[:height, :]
-        + 0.5 * padded[r:r + height, :]
-        + 0.25 * padded[2 * r:2 * r + height, :]
-    )
+    height, width = arr.shape
+    if height <= 2 * r:
+        padded = np.pad(arr, ((r, r), (0, 0)), mode="edge")
+        return (
+            0.25 * padded[:height, :]
+            + 0.5 * padded[r : r + height, :]
+            + 0.25 * padded[2 * r : 2 * r + height, :]
+        )
+    out = np.empty((height, width), dtype=np.float64)
+    buf = np.empty((_BLUR_STRIP_ROWS, width), dtype=np.float64)
+    for y0 in range(0, height, _BLUR_STRIP_ROWS):
+        y1 = min(y0 + _BLUR_STRIP_ROWS, height)
+        o = out[y0:y1]
+        t = buf[: y1 - y0]
+        # Left (top) term: rows max(0, y - r)
+        if y0 >= r:
+            np.multiply(arr[y0 - r : y1 - r], 0.25, out=o)
+        else:
+            top_n = min(r - y0, y1 - y0)
+            np.multiply(arr[0:1], 0.25, out=o[:top_n])
+            if top_n < y1 - y0:
+                np.multiply(arr[0 : y1 - y0 - top_n], 0.25, out=o[top_n:])
+        # Center term: + 0.5 * arr[y0:y1]
+        np.multiply(arr[y0:y1], 0.5, out=t)
+        o += t
+        # Right (bottom) term: rows min(height - 1, y + r)
+        if y1 + r <= height:
+            np.multiply(arr[y0 + r : y1 + r], 0.25, out=t)
+        else:
+            valid_n = max(0, height - r - y0)
+            if valid_n > 0:
+                np.multiply(arr[y0 + r : height], 0.25, out=t[:valid_n])
+            np.multiply(arr[height - 1 : height], 0.25, out=t[valid_n:])
+        o += t
+    return out
 
 
 def wavelet_blur(channel: np.ndarray, radius: float) -> np.ndarray:
@@ -74,7 +132,7 @@ def _from_perceptual(channel: np.ndarray) -> np.ndarray:
     Highlight overshoot is left intact so optional post-process clamp and the
     brightness-increase readout can see values above 100%.
     """
-    return srgb_to_linear(channel, clamp=False).astype(np.float32)
+    return srgb_to_linear(channel, clamp=False)
 
 
 def _detail_extract(channel: np.ndarray, blurred: np.ndarray) -> np.ndarray:
@@ -104,6 +162,8 @@ def _detail_merge(base: np.ndarray, layer: np.ndarray) -> np.ndarray:
 def _wavelet_decompose(
     channel: np.ndarray,
     n_scales: int = NUM_SCALES,
+    *,
+    skip_extract: int = 0,
 ) -> tuple[list[np.ndarray], np.ndarray]:
     """plug-in-wavelet-decompose in R'G'B' float (detail-extract scales)."""
     scales: list[np.ndarray] = []
@@ -111,16 +171,35 @@ def _wavelet_decompose(
     for i in range(n_scales):
         radius = _WAVELET_RADII[i] if i < len(_WAVELET_RADII) else 2.0 ** i
         blurred = wavelet_blur(current, radius).astype(np.float64)
-        scales.append(_detail_extract(current, blurred))
+        if i < skip_extract:
+            scales.append(np.empty(0, dtype=np.float32))
+        else:
+            scales.append(_detail_extract(current, blurred))
         current = blurred
     return scales, current.astype(np.float32)
 
 
 def _merge_wavelet(scales: list[np.ndarray], residual: np.ndarray) -> np.ndarray:
     """Recompose with detail merge coarse → fine (GIMP layer-stack order)."""
-    out = np.asarray(residual, dtype=np.float32)
-    for scale in reversed(scales):
-        out = _detail_merge(out, scale)
+    res = np.asarray(residual, dtype=np.float32)
+    if not scales:
+        return res
+    if res.size <= _TRANSFER_BLOCK_SIZE:
+        out = res
+        for scale in reversed(scales):
+            out = _detail_merge(out, scale)
+        return out
+    out = np.empty(res.shape, dtype=np.float32)
+    flat_out = out.reshape(-1)
+    flat_res = res.reshape(-1)
+    flat_scales = [np.asarray(s, dtype=np.float32).reshape(-1) for s in reversed(scales)]
+    n = flat_res.size
+    for i in range(0, n, _TRANSFER_BLOCK_SIZE):
+        j = min(i + _TRANSFER_BLOCK_SIZE, n)
+        acc = flat_res[i:j]
+        for fs in flat_scales:
+            acc = (acc.astype(np.float64) + fs[i:j].astype(np.float64) - _DETAIL_MIDPOINT).astype(np.float32)
+        flat_out[i:j] = acc
     return out
 
 
@@ -141,14 +220,27 @@ def _unsharp_mask(layer: np.ndarray, std_dev: float, amount: float) -> np.ndarra
 def _prepare_unsharp_mask(layer: np.ndarray, std_dev: float) -> tuple[np.ndarray, np.ndarray]:
     """Amount-independent linear-light input and high-pass detail."""
     layer_f32 = np.asarray(layer, dtype=np.float32)
-    layer_lin = srgb_to_linear(layer_f32, clamp=False).astype(np.float64)
-    blurred = gaussian_filter(layer_lin, std_dev)
-    return layer_lin, layer_lin - blurred
+    layer_lin_f32 = srgb_to_linear(layer_f32, clamp=False)
+    layer_lin64 = layer_lin_f32.astype(np.float64)
+    blurred = gaussian_filter(layer_lin64, std_dev)
+    np.subtract(layer_lin64, blurred, out=blurred)
+    return layer_lin_f32, blurred
 
 
 def _apply_prepared_unsharp_mask(layer_lin: np.ndarray, detail: np.ndarray, amount: float) -> np.ndarray:
-    usm_lin = layer_lin + amount * detail
-    return linear_to_srgb(usm_lin, clamp=False)
+    if layer_lin.size <= _TRANSFER_BLOCK_SIZE:
+        usm_lin = np.asarray(layer_lin, dtype=np.float64) + amount * detail
+        return linear_to_srgb(usm_lin, clamp=False)
+    result = np.empty(layer_lin.shape, dtype=np.float32)
+    flat_lin = layer_lin.reshape(-1)
+    flat_det = detail.reshape(-1)
+    flat_out = result.reshape(-1)
+    n = flat_lin.size
+    for i in range(0, n, _TRANSFER_BLOCK_SIZE):
+        j = min(i + _TRANSFER_BLOCK_SIZE, n)
+        usm_blk = np.asarray(flat_lin[i:j], dtype=np.float64) + amount * flat_det[i:j]
+        flat_out[i:j] = _transfer_block(usm_blk, encode=True, clamp=False)
+    return result
 
 
 def _process_channels(
@@ -160,9 +252,29 @@ def _process_channels(
         ch = data if data.ndim == 2 else data[..., 0]
         return per_channel(ch)
 
-    channels = []
+    src = np.asarray(data, dtype=np.float32)
+    unique: list[tuple[int, np.ndarray]] = []
+    copy_from: dict[int, int] = {}
+    prev = None
     for c in range(3):
-        channels.append(per_channel(data[..., c]))
+        ch = src[..., c]
+        if prev is not None and np.array_equal(ch.view(np.uint32), prev.view(np.uint32)):
+            copy_from[c] = c - 1
+            continue
+        prev = ch
+        unique.append((c, ch))
+
+    channels: list[np.ndarray | None] = [None, None, None]
+    if len(unique) > 1 and src.shape[0] * src.shape[1] >= 250_000:
+        with ThreadPoolExecutor(max_workers=len(unique)) as pool:
+            futs = [(c, pool.submit(per_channel, ch)) for c, ch in unique]
+            for c, fut in futs:
+                channels[c] = fut.result()
+    else:
+        for c, ch in unique:
+            channels[c] = per_channel(ch)
+    for c, src_c in copy_from.items():
+        channels[c] = channels[src_c]
     return np.stack(channels, axis=-1)
 
 
@@ -201,7 +313,7 @@ def wavelet_sharpen(
         luma = linear_luminance(src)
         sharpened = sharpen_channel(luma)
         delta = sharpened - luma
-        return (src + delta[..., None]).astype(np.float32)
+        return (src + delta[..., None]).astype(np.float32, copy=False)
 
     return _process_channels(data, is_grayscale, sharpen_channel)
 
@@ -215,7 +327,7 @@ def wavelet_sharpen_channels(data: np.ndarray, amounts) -> np.ndarray:
     src = np.asarray(data, dtype=np.float32)
     return np.stack([
         wavelet_sharpen(src[..., c], True, *amounts[c]) for c in range(3)
-    ], axis=-1).astype(np.float32)
+    ], axis=-1).astype(np.float32, copy=False)
 
 
 def merge_wavelet_detail(
@@ -257,11 +369,11 @@ def merge_wavelet_detail(
 
     # Decompose secondary once; reuse its scales for every main channel
     sec_perc = linear_to_srgb(sec_lin, clamp=False).astype(np.float64)
-    sec_scales, _ = _wavelet_decompose(sec_perc, MERGE_SCALES)
+    sec_scales, _ = _wavelet_decompose(sec_perc, n)
 
     def merge_channel(main_ch: np.ndarray) -> np.ndarray:
         work = _to_perceptual(main_ch)
-        main_scales, main_residual = _wavelet_decompose(work, MERGE_SCALES)
+        main_scales, main_residual = _wavelet_decompose(work, MERGE_SCALES, skip_extract=n)
         merged = [
             sec_scales[i] if i < n else main_scales[i]
             for i in range(MERGE_SCALES)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox, QLabel
 
@@ -71,12 +73,17 @@ class AlignRgbDialog(_FilterDialog):
             if is_grayscale or data.ndim != 3 or data.shape[2] != 3:
                 raise ValueError("Align RGB requires an RGB image.")
             green = data[..., 1]
-            channels = [
-                green if c == 1 else align_channel(
-                    green, data[..., c], mask_fraction=fraction, rotate=rotate, max_angle=angle,
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_red = pool.submit(
+                    align_channel, green, data[..., 0],
+                    mask_fraction=fraction, rotate=rotate, max_angle=angle,
                 )
-                for c in range(3)
-            ]
-            return np.stack(channels, axis=-1).astype(np.float32)
+                f_blue = pool.submit(
+                    align_channel, green, data[..., 2],
+                    mask_fraction=fraction, rotate=rotate, max_angle=angle,
+                )
+                red = f_red.result()
+                blue = f_blue.result()
+            return np.stack([red, green, blue], axis=-1).astype(np.float32, copy=False)
 
         return apply

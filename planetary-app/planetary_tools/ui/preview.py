@@ -8,7 +8,7 @@ from typing import Callable
 import numpy as np
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
-from planetary_tools.core.colour import linear_to_srgb, rgb_to_oklab_L
+from planetary_tools.core.colour import linear_to_srgb, linear_to_srgb_uint8, rgb_to_oklab_L
 from planetary_tools.filters.registry import FilterOutputStats
 from planetary_tools.ui.busy import busy_cursor, run_waiting
 
@@ -212,19 +212,16 @@ class PreviewController(QObject):
 def array_to_display_rgb(data: np.ndarray, is_grayscale: bool) -> np.ndarray:
     """Convert linear float array to 8-bit sRGB for canvas display."""
     if is_grayscale:
-        g = linear_to_srgb(data)
+        g = linear_to_srgb_uint8(data)
         if g.ndim == 2:
-            rgb = np.stack([g, g, g], axis=-1)
-        else:
-            rgb = np.repeat(g[..., None], 3, axis=-1)
-    else:
-        rgb = linear_to_srgb(data)
-    return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+            return np.stack([g, g, g], axis=-1)
+        return np.repeat(g[..., None], 3, axis=-1)
+    return linear_to_srgb_uint8(data)
 
 
 def display_srgb(data: np.ndarray) -> np.ndarray:
     """Linear float array as (H, W, C) sRGB floats in [0, 1], C = 1 for mono planes."""
-    srgb = linear_to_srgb(np.clip(data, 0.0, 1.0))
+    srgb = linear_to_srgb(data, clamp=True)
     return srgb[..., None] if srgb.ndim == 2 else srgb
 
 
@@ -240,10 +237,14 @@ def difference_display_rgb(original_srgb: np.ndarray, modified: np.ndarray) -> n
     sample = np.abs(delta[::stride, ::stride])
     changed = sample[sample > 1e-5]
     scale = max(float(np.percentile(changed, 99.5)), 1e-5) if changed.size else 1.0
-    rgb = (np.clip(delta / scale, -1.0, 1.0) * 127.5 + 128.0).astype(np.uint8)
+    delta /= scale
+    np.clip(delta, -1.0, 1.0, out=delta)
+    delta *= 127.5
+    delta += 128.0
+    rgb = delta.astype(np.uint8)
     if rgb.shape[2] == 1:
         rgb = np.repeat(rgb, 3, axis=2)
-    return np.ascontiguousarray(rgb[..., :3])
+    return rgb if (rgb.shape[2] == 3 and rgb.flags.c_contiguous) else np.ascontiguousarray(rgb[..., :3])
 
 
 def luminance_display_rgb(data: np.ndarray) -> np.ndarray:
@@ -259,4 +260,4 @@ def luminance_display_rgb(data: np.ndarray) -> np.ndarray:
         arr = arr[..., None]
     if arr.shape[2] != 3:
         arr = np.repeat(arr[..., :1], 3, axis=2)
-    return array_to_display_rgb(np.clip(rgb_to_oklab_L(arr), 0.0, 1.0), True)
+    return array_to_display_rgb(rgb_to_oklab_L(arr), True)

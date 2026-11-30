@@ -11,7 +11,9 @@ All output frames share reference coordinates and are resampled only once.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import math
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
@@ -72,7 +74,7 @@ def mask_alignment_background(data: np.ndarray, fraction: float = .25) -> np.nda
     if not math.isfinite(fraction) or not 0 <= fraction <= 1:
         raise ValueError("Alignment mask fraction must be between 0 and 1.")
     arr = np.asarray(data, dtype=np.float32)
-    if not arr.size or not np.isfinite(arr).all():
+    if not arr.size or not (math.isfinite(float(arr.min())) and math.isfinite(float(arr.max()))):
         raise ValueError("Alignment requires non-empty, finite image planes.")
     brightness = luma(linear_to_srgb(arr))
     low, high = float(brightness.min()), float(brightness.max())
@@ -170,24 +172,38 @@ def _best_angle(
     ref: np.ndarray,
     tgt: np.ndarray,
     angles: np.ndarray,
+    *,
+    reference: _PreparedPhaseCorrelation | None = None,
 ) -> tuple[float, float, int, int]:
     """Return ``(angle, score, dy, dx)`` maximising luma NCC after rotation."""
     best_score = -np.inf
     best = (0.0, 0.0, 0, 0)
     second: tuple[float, float] | None = None
-    reference = _PreparedPhaseCorrelation(ref)
-    for theta in angles:
-        rotated = _rotate_luma(tgt, float(theta))
+    if reference is None:
+        reference = _PreparedPhaseCorrelation(ref)
+    angle_list = [float(t) for t in angles]
+
+    def _eval(theta: float) -> tuple[float, float, int, int]:
+        rotated = _rotate_luma(tgt, theta)
         dy, dx, score = reference.shift(rotated)
+        return theta, score, dy, dx
+
+    if len(angle_list) >= 8 and tgt.size >= 4096:
+        workers = min(len(angle_list), max(1, os.cpu_count() or 1))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            evaluated = list(pool.map(_eval, angle_list))
+    else:
+        evaluated = [_eval(theta) for theta in angle_list]
+
+    for theta, score, dy, dx in evaluated:
         if score > best_score:
             if math.isfinite(best_score):
                 second = (best[0], best_score)
             best_score = score
-            best = (float(theta), score, dy, dx)
+            best = (theta, score, dy, dx)
         elif second is None or score > second[1]:
-            second = (float(theta), score)
+            second = (theta, score)
     theta, score, dy, dx = best
-    # Prefer the smaller |angle| if a ~180° rival is essentially as good.
     if second is not None:
         t2, s2 = second
         if abs(_wrap_180(t2 - theta)) > 150.0 and s2 > 0.95 * score:
@@ -202,27 +218,30 @@ def _search_angle(
     ref: np.ndarray, tgt: np.ndarray, max_angle: float
 ) -> tuple[float, float, bool]:
     max_angle = min(180.0, abs(float(max_angle)))
+    reference = _PreparedPhaseCorrelation(ref)
     coarse = np.unique(np.clip(
         np.r_[np.arange(-max_angle, max_angle, _COARSE_STEP), 0.0, max_angle],
         -max_angle, max_angle,
     ))
-    theta, score, _dy, _dx = _best_angle(ref, tgt, coarse)
+    theta, score, _dy, _dx = _best_angle(ref, tgt, coarse, reference=reference)
     fine = np.arange(
         max(-max_angle, theta - _FINE_SPAN),
         min(max_angle, theta + _FINE_SPAN) + 0.5 * _FINE_STEP, _FINE_STEP,
     )
     fine = np.clip(fine, -max_angle, max_angle)
-    theta, score, _dy, _dx = _best_angle(ref, tgt, fine)
+    theta, score, _dy, _dx = _best_angle(ref, tgt, fine, reference=reference)
     polish = np.arange(
         max(-max_angle, theta - _POLISH_SPAN),
         min(max_angle, theta + _POLISH_SPAN) + 0.5 * _POLISH_STEP, _POLISH_STEP
     )
-    theta, score, _dy, _dx = _best_angle(ref, tgt, np.clip(polish, -max_angle, max_angle))
+    theta, score, _dy, _dx = _best_angle(
+        ref, tgt, np.clip(polish, -max_angle, max_angle), reference=reference,
+    )
     theta = _wrap_180(theta)
     rival = _wrap_180(theta + 180.0)
     if abs(rival) <= max_angle and abs(rival) < abs(theta):
         rot_r = _rotate_luma(tgt, rival)
-        _dyr, _dxr, score_r = phase_correlation_shift(ref, rot_r)
+        _dyr, _dxr, score_r = reference.shift(rot_r)
         if score_r > 0.95 * score:
             theta, score = rival, score_r
     on_limit = abs(theta) >= max_angle - _COARSE_STEP
@@ -353,7 +372,13 @@ def _render_rigid(
 
     if data.ndim == 2:
         return render(data)
-    return np.stack([render(data[..., c]) for c in range(data.shape[2])], axis=-1)
+    out = np.empty((*shape, data.shape[2]), dtype=np.float32)
+    for c in range(data.shape[2]):
+        affine_transform(
+            data[..., c], inverse, offset=offset, output_shape=shape,
+            order=3, mode="constant", cval=0.0, output=out[..., c],
+        )
+    return out
 
 
 def apply_rigid(data: np.ndarray, match: RigidMatch, *, expand: bool = True) -> np.ndarray:

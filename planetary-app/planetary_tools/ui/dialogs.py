@@ -700,12 +700,22 @@ class _FilterDialog(QWidget):
         params = self.get_params()
         texture_scale = getattr(self, "_noise_texture_scale", None)
         chromatic = getattr(self, "_noise_chromatic", None)
+        noise_cache = getattr(self, "_source_noise_cache", None)
+        if noise_cache is None:
+            noise_cache = self._source_noise_cache = {}
 
         def func(data: np.ndarray, is_grayscale: bool) -> PreviewResult:
+            key = (id(data), is_grayscale, texture_scale, chromatic)
+            hit = noise_cache.get(key)
+            cached = hit[1] if (hit is not None and hit[0] is data) else None
             pixels, stats = apply_filter_and_output_stats(
                 filter_id, data, is_grayscale, params,
                 texture_scale=texture_scale, chromatic=chromatic,
+                source_noise=cached,
             )
+            if stats.source_noise_level is not None and cached is None:
+                noise_cache.clear()
+                noise_cache[key] = (data, stats.source_noise_level)
             return PreviewResult(pixels, stats)
 
         return func

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import threading
 from typing import Callable
 
 import numpy as np
@@ -93,9 +94,9 @@ class _SharpenTrialEngine:
                 scales, residual = _wavelet_decompose(work, SHARPEN_SCALES)
                 self._prepared.append((scales, residual))
         self._unsharp_prepared: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
-        # Bound the cache: a long search must not retain a full image for
-        # every tested amount. Unchanged scales still reuse their last result.
         self._usm_cache: dict[tuple[int, int], tuple[int, np.ndarray]] = {}
+        self._suffix_cache: dict[int, tuple[tuple[int, int, int], np.ndarray]] = {}
+        self._last_applied: tuple[tuple[int, ...], np.ndarray] | None = None
 
     def _amount_key(self, amount: float) -> int:
         return int(round(float(amount) * 10.0 + 1e-9))
@@ -127,21 +128,35 @@ class _SharpenTrialEngine:
         self, fine: float, medium: float, coarse: float, chunky: float = 0.0
     ) -> np.ndarray:
         amounts = (fine, medium, coarse, chunky)
+        keys = tuple(self._amount_key(a) for a in amounts)
+        if self._last_applied is not None and self._last_applied[0] == keys:
+            return self._last_applied[1]
+        suffix_key = (keys[1], keys[2], keys[3])
         channels: list[np.ndarray] = []
         for ch_i, (_scales, residual) in enumerate(self._prepared):
-            sharpened = [
-                self._sharpened_scale(ch_i, s_i, amounts[s_i])
-                for s_i in range(SHARPEN_SCALES)
-            ]
-            channels.append(_from_perceptual(_merge_wavelet(sharpened, residual)))
+            cached_suf = self._suffix_cache.get(ch_i)
+            if cached_suf is not None and cached_suf[0] == suffix_key:
+                coarse_base = cached_suf[1]
+            else:
+                coarse_scales = [
+                    self._sharpened_scale(ch_i, s_i, amounts[s_i])
+                    for s_i in range(1, SHARPEN_SCALES)
+                ]
+                coarse_base = _merge_wavelet(coarse_scales, residual)
+                self._suffix_cache[ch_i] = (suffix_key, coarse_base)
+            fine_layer = self._sharpened_scale(ch_i, 0, amounts[0])
+            channels.append(_from_perceptual(_merge_wavelet([fine_layer], coarse_base)))
         if self.is_grayscale:
-            return channels[0]
-        if self.luminance:
+            out = channels[0]
+        elif self.luminance:
             sharpened = channels[0]
             luma = self._luma
             assert luma is not None
-            return (self.src + (sharpened - luma)[..., None]).astype(np.float32)
-        return np.stack(channels, axis=-1)
+            out = (self.src + (sharpened - luma)[..., None]).astype(np.float32, copy=False)
+        else:
+            out = np.stack(channels, axis=-1)
+        self._last_applied = (keys, out)
+        return out
 
     def metrics(
         self, fine: float, medium: float, coarse: float, chunky: float = 0.0
@@ -159,7 +174,7 @@ class _SharpenTrialEngine:
         return n, c
 
 
-def auto_wavelet_sharpen_params(
+def _auto_wavelet_sharpen_with_raw(
     data: np.ndarray,
     is_grayscale: bool,
     target_noise: float = 3.0,
@@ -170,32 +185,7 @@ def auto_wavelet_sharpen_params(
     texture_scale: float | None = None,
     chromatic: bool | None = None,
     luminance: bool = False,
-) -> AutoSharpenResult:
-    """Find fine/medium/coarse/chunky amounts that reach both targets.
-
-    Never exceeds ``target_noise`` or ``target_contrast``; an image already
-    noisier than ``target_noise`` is left unsharpened. Finer levels add
-    more noise for each percent of contrast, so the finest sharpening that
-    can reach both targets is used:
-
-    1. Fine alone, raised to the contrast target. If its noise is within the
-       target, the contrast target is reached first, and that is the result.
-    2. Otherwise each coarser level alone is raised to the contrast target,
-       until one stays within the noise target.
-    3. That level and the next finer one are then mixed along the contrast
-       target, as much of the finer level as the noise target allows, so the
-       result meets both targets together.
-    4. If even chunky alone exceeds the noise target at the contrast target,
-       chunky is raised to the noise target instead.
-
-    Amounts are whole 0.1 steps. Each search interpolates between trials,
-    as noise and contrast change smoothly with each amount. The result is
-    the trial nearest both targets, with single 0.1 steps of any level
-    added while they bring it nearer.
-
-    Pass session-pinned ``texture_scale`` / ``chromatic`` (from the document at
-    load) so the search uses the same residual probes as the UI readout.
-    """
+) -> tuple[AutoSharpenResult, np.ndarray]:
     target_noise = max(0.0, float(target_noise))
     target_contrast = max(0.0, float(target_contrast))
     limit = max(0, int(np.floor(float(max_amount) / _STEP + 1e-6)))
@@ -210,31 +200,24 @@ def auto_wavelet_sharpen_params(
     seen: dict[tuple[int, ...], tuple[float, float]] = {}
 
     def measure(steps: tuple[int, ...]) -> tuple[float, float]:
-        result = seen.get(steps)
-        if result is None:
+        res = seen.get(steps)
+        if res is None:
             amounts = [_round_step(s * _STEP) for s in steps]
-            result = engine.metrics(*amounts)
-            seen[steps] = result
+            res = engine.metrics(*amounts)
+            seen[steps] = res
             if progress is not None:
-                progress(*amounts, *result)
-        return result
+                progress(*amounts, *res)
+        return res
 
     def level_steps(level: int, value: int) -> tuple[int, ...]:
-        """Steps of one level alone."""
         return tuple(value if i == level else 0 for i in range(SHARPEN_SCALES))
 
     def pair_steps(finer: int, a: int, b: int) -> tuple[int, ...]:
-        """``a`` steps of level ``finer`` and ``b`` of the next coarser one."""
         steps = [0] * SHARPEN_SCALES
         steps[finer], steps[finer + 1] = a, b
         return tuple(steps)
 
     def shortfall(n: float, c: float) -> float:
-        """How far short of the targets a trial falls, as summed fractions.
-
-        Summed, so more contrast still counts when the noise target cannot
-        be reached, as when fine alone reaches the contrast target first.
-        """
         return (
             ((target_noise - n) / target_noise if target_noise > 0.0 else 0.0)
             + ((target_contrast - c) / target_contrast if target_contrast > 0.0 else 0.0)
@@ -243,16 +226,12 @@ def auto_wavelet_sharpen_params(
     def within(n: float, c: float) -> bool:
         return over_noise(n) <= 0.0 and over_contrast(c) <= 0.0
 
-    def result(steps: tuple[int, ...]) -> AutoSharpenResult:
+    def result(steps: tuple[int, ...]) -> tuple[AutoSharpenResult, np.ndarray]:
         n, c = measure(steps)
-        return AutoSharpenResult(*(_round_step(s * _STEP) for s in steps), n, c)
+        amounts = tuple(_round_step(s * _STEP) for s in steps)
+        return AutoSharpenResult(*amounts, n, c), engine.apply(*amounts)
 
-    def finish() -> AutoSharpenResult:
-        """The trial nearest both targets, topped up by single 0.1 steps.
-
-        The coarser level's 0.1 steps can leave contrast short, and a trial
-        on the other side of a step may come nearer both targets.
-        """
+    def finish() -> tuple[AutoSharpenResult, np.ndarray]:
         steps = min(
             (k for k, (n, c) in seen.items() if within(n, c)),
             key=lambda k: shortfall(*seen[k]),
@@ -280,11 +259,8 @@ def auto_wavelet_sharpen_params(
     zero = (0,) * SHARPEN_SCALES
     base_noise, base_contrast = measure(zero)
     if over_noise(base_noise) > 0.0 or over_contrast(base_contrast) > 0.0:
-        # Already past a target: leave the image unsharpened. Coarse levels
-        # can lower the peak-normalised noise score, but not the grain.
         return result(zero)
 
-    # 1-2: each level alone, up to the contrast target.
     alone: list[int] = []
     for level in range(SHARPEN_SCALES):
         guess = 10.0 if not alone or alone[-1] == 0 else 0.5 * alone[-1]
@@ -298,7 +274,6 @@ def auto_wavelet_sharpen_params(
         if over_noise(n) <= 0.0 and reaches:
             break
     else:
-        # 4: no level reaches the contrast target within the noise target.
         chunky = SHARPEN_SCALES - 1
         largest_within(
             lambda s: over_noise(measure(level_steps(chunky, s))[0]),
@@ -309,17 +284,12 @@ def auto_wavelet_sharpen_params(
 
     coarser = len(alone) - 1
     if coarser == 0 or alone[coarser - 1] == 0:
-        # Fine reaches the contrast target first, or the finer level's
-        # smallest step already passes it.
         return finish()
 
-    # 3: mix the coarser level with the next finer one along the contrast
-    # target; the finer level's share sets the noise.
     finer = coarser - 1
     mixes: dict[int, int] = {0: alone[coarser], alone[finer]: 0}
 
     def mix(a: int) -> int:
-        """Most of the coarser level that keeps ``a`` within the contrast target."""
         if a not in mixes:
             below = max(k for k in mixes if k < a)
             above = min(k for k in mixes if k > a)
@@ -340,6 +310,82 @@ def auto_wavelet_sharpen_params(
     return finish()
 
 
+_LAST_RAW = threading.local()
+
+
+def _stash_raw(data: np.ndarray, key_obj: object, raw: np.ndarray) -> None:
+    _LAST_RAW.entry = (data, key_obj, raw)
+
+
+def _pop_raw(data: np.ndarray, key_obj: object) -> np.ndarray | None:
+    entry = getattr(_LAST_RAW, "entry", None)
+    _LAST_RAW.entry = None
+    if entry is not None and entry[0] is data and entry[1] is key_obj:
+        return entry[2]
+    return None
+
+
+def auto_wavelet_sharpen_params(
+    data: np.ndarray,
+    is_grayscale: bool,
+    target_noise: float = 3.0,
+    target_contrast: float = 15.0,
+    *,
+    max_amount: float = _MAX_AMOUNT,
+    progress: Callable[[float, float, float, float, float, float], None] | None = None,
+    texture_scale: float | None = None,
+    chromatic: bool | None = None,
+    luminance: bool = False,
+) -> AutoSharpenResult:
+    """Find fine/medium/coarse/chunky amounts that reach both targets."""
+    res, raw = _auto_wavelet_sharpen_with_raw(
+        data, is_grayscale, target_noise, target_contrast,
+        max_amount=max_amount, progress=progress,
+        texture_scale=texture_scale, chromatic=chromatic, luminance=luminance,
+    )
+    _stash_raw(data, res, raw)
+    return res
+
+
+def _auto_wavelet_sharpen_channels_with_raw(
+    data: np.ndarray,
+    target_noise: float = 3.0,
+    target_contrast: float = 15.0,
+    *,
+    max_amount: float = _MAX_AMOUNT,
+    progress: Callable[[float, float, float, float, float, float], None] | None = None,
+    channel_started: Callable[[int], None] | None = None,
+    texture_scale: float | None = None,
+    chromatic: bool | None = None,
+) -> tuple[list[AutoSharpenResult], np.ndarray]:
+    src = np.asarray(data, dtype=np.float32)
+    if texture_scale is None:
+        texture_scale = estimate_texture_scale(src, False)
+    if chromatic is None:
+        chromatic = is_chromatic(src, False)
+    results: list[AutoSharpenResult] = []
+    planes: list[np.ndarray] = []
+    prev_plane = None
+    for index in range(3):
+        if channel_started is not None:
+            channel_started(index)
+        plane = np.ascontiguousarray(src[..., index])
+        if (progress is None and prev_plane is not None
+                and np.array_equal(plane.view(np.uint32), prev_plane.view(np.uint32))):
+            results.append(results[-1])
+            planes.append(planes[-1])
+            continue
+        prev_plane = plane
+        res, raw = _auto_wavelet_sharpen_with_raw(
+            plane, True, target_noise, target_contrast,
+            max_amount=max_amount, progress=progress,
+            texture_scale=texture_scale, chromatic=chromatic,
+        )
+        results.append(res)
+        planes.append(raw)
+    return results, np.stack(planes, axis=-1)
+
+
 def auto_wavelet_sharpen_channel_params(
     data: np.ndarray,
     target_noise: float = 3.0,
@@ -351,26 +397,13 @@ def auto_wavelet_sharpen_channel_params(
     texture_scale: float | None = None,
     chromatic: bool | None = None,
 ) -> list[AutoSharpenResult]:
-    """Run the Auto search on each RGB channel separately.
-
-    Each channel is scored on its own, as a greyscale plane, using the
-    image's texture scale and colour flag so its noise score is on the same
-    scale as the RGB readout. ``channel_started`` is called with 0, 1, 2.
-    """
-    src = np.asarray(data, dtype=np.float32)
-    if texture_scale is None:
-        texture_scale = estimate_texture_scale(src, False)
-    if chromatic is None:
-        chromatic = is_chromatic(src, False)
-    results = []
-    for index in range(3):
-        if channel_started is not None:
-            channel_started(index)
-        results.append(auto_wavelet_sharpen_params(
-            src[..., index], True, target_noise, target_contrast,
-            max_amount=max_amount, progress=progress,
-            texture_scale=texture_scale, chromatic=chromatic,
-        ))
+    """Run the Auto search on each RGB channel separately."""
+    results, raw = _auto_wavelet_sharpen_channels_with_raw(
+        data, target_noise, target_contrast,
+        max_amount=max_amount, progress=progress, channel_started=channel_started,
+        texture_scale=texture_scale, chromatic=chromatic,
+    )
+    _stash_raw(data, results, raw)
     return results
 
 

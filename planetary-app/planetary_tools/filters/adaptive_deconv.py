@@ -35,9 +35,12 @@ def _std_windowed(lum: np.ndarray, win_size: tuple[int, int] = (7, 7)) -> np.nda
     size = win_size[0]
     lum64 = np.asarray(lum, dtype=np.float64)
     mean = uniform_filter(lum64, size=size, mode="reflect")
-    mean_sq = uniform_filter(lum64 ** 2, size=size, mode="reflect")
-    var = np.maximum(mean_sq - mean * mean, 0.0)
-    return np.sqrt(var).astype(np.float32)
+    mean_sq = uniform_filter(lum64 * lum64, size=size, mode="reflect")
+    np.multiply(mean, mean, out=mean)
+    np.subtract(mean_sq, mean, out=mean_sq)
+    np.maximum(mean_sq, 0.0, out=mean_sq)
+    np.sqrt(mean_sq, out=mean_sq)
+    return mean_sq.astype(np.float32)
 
 
 def _convolve2d(flat: np.ndarray, kernel: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -106,33 +109,53 @@ class _PreparedDeconvolution:
             contrast = _std_windowed(self.lum.reshape(self.height, self.width)).ravel()
             c_min = float(contrast.min())
             c_max = float(contrast.max())
-            contrast_norm = (contrast - c_min) / (c_max - c_min + 1e-10)
-            self.sqrt_contrast = np.sqrt(contrast_norm)
+            contrast -= c_min
+            contrast /= (c_max - c_min + 1e-10)
+            np.sqrt(contrast, out=contrast)
+            self.sqrt_contrast = contrast
 
         if self.per_channel:
-            self.channels = [self.src[..., c].flatten() for c in range(3)]
+            self.channels = [np.ascontiguousarray(self.src[..., c]).ravel() for c in range(3)]
         else:
             self.channels = [self.lum]
         self.corrections = []
+        prev_ch = None
         for channel in self.channels:
+            if prev_ch is not None and np.array_equal(channel.view(np.uint32), prev_ch.view(np.uint32)):
+                self.corrections.append(self.corrections[-1])
+                continue
+            prev_ch = channel
             conv = _convolve2d(channel, _PSF, self.width, self.height)
-            relative = channel / (conv + 1e-12)
-            correction = _convolve2d(relative, _PSF_MIRROR, self.width, self.height)
-            self.corrections.append(correction - 1.0)
+            conv += 1e-12
+            np.divide(channel, conv, out=conv)
+            correction = _convolve2d(conv, _PSF_MIRROR, self.width, self.height)
+            correction -= 1.0
+            self.corrections.append(correction)
 
     def _damped(self, correction: np.ndarray, amount: float) -> np.ndarray:
         strength = amount / math.pi
         weighted_strength = (
             strength * self.sqrt_contrast if self.sqrt_contrast is not None else strength
         )
-        # Keep the original multiplication order and float32 rounding.
         return 1.0 + weighted_strength * correction
 
     def apply_channel(self, index: int, amount: float) -> np.ndarray:
         """One channel of a per-channel (or greyscale) result, as a plane."""
-        damped = self._damped(self.corrections[index], amount)
+        correction = self.corrections[index]
         channel = self.channels[index]
-        return (channel * damped * damped * damped).reshape(self.height, self.width)
+        n = channel.size
+        if n <= 65536:
+            damped = self._damped(correction, amount)
+            return (channel * damped * damped * damped).reshape(self.height, self.width)
+        strength = amount / math.pi
+        sc = self.sqrt_contrast
+        out = np.empty(n, dtype=np.float32)
+        for i in range(0, n, 65536):
+            j = min(i + 65536, n)
+            ws = strength * sc[i:j] if sc is not None else strength
+            d = 1.0 + ws * correction[i:j]
+            out[i:j] = channel[i:j] * d * d * d
+        return out.reshape(self.height, self.width)
 
     def apply(self, amount) -> np.ndarray:
         """Deconvolve with one amount, or with one amount per RGB channel.
@@ -146,10 +169,27 @@ class _PreparedDeconvolution:
             return np.stack([self.apply_channel(c, float(a)) for c, a in enumerate(amount)],
                             axis=-1)
         if not self.is_gray and not self.per_channel:
-            damped = self._damped(self.corrections[0], amount)
-            return _luma_sharpen_rgb(
-                self.src, damped, y=self.lum.reshape(self.height, self.width),
-            )
+            n = self.lum.size
+            if n <= 65536:
+                damped = self._damped(self.corrections[0], amount)
+                return _luma_sharpen_rgb(
+                    self.src, damped, y=self.lum.reshape(self.height, self.width),
+                )
+            strength = amount / math.pi
+            sc = self.sqrt_contrast
+            corr = self.corrections[0]
+            y_flat = self.lum
+            flat_src = self.src.reshape(n, -1)
+            out = np.empty_like(self.src)
+            flat_out = out.reshape(n, -1)
+            for i in range(0, n, 65536):
+                j = min(i + 65536, n)
+                ws = strength * sc[i:j] if sc is not None else strength
+                d = (1.0 + ws * corr[i:j]).astype(np.float32, copy=False)
+                yb = y_flat[i:j]
+                delta = (yb * d * d * d - yb)[:, None]
+                np.add(flat_src[i:j], delta, out=flat_out[i:j])
+            return out
         sharpened = [self.apply_channel(c, amount) for c in range(len(self.channels))]
         if self.is_gray:
             return sharpened[0]

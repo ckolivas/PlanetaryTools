@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PyQt6.QtCore import Qt, QRectF, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
@@ -424,15 +425,24 @@ class ImageCanvas(QGraphicsView):
     def refresh(self) -> None:
         if self._document is None:
             return
+        self._last_rgb = None
         self.show_rgb_uint8(run_waiting(self._document.to_display_rgb))
 
     def show_rgb_uint8(self, rgb) -> None:
         """Display an 8-bit sRGB RGB888 array without changing the document."""
-        h, w, _ = rgb.shape
-        image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
-        self._pixmap_item.setPixmap(QPixmap.fromImage(image.copy()))
-        self._scene.setSceneRect(0, 0, w, h)
-        self._apply_zoom()
+        if getattr(self, "_last_rgb", None) is rgb:
+            return
+        rgb_c = np.ascontiguousarray(rgb)
+        h, w, _ = rgb_c.shape
+        image = QImage(rgb_c.data, w, h, w * 3, QImage.Format.Format_RGB888)
+        pixmap = QPixmap.fromImage(image)
+        prev = self._pixmap_item.pixmap()
+        same_size = (not prev.isNull() and prev.width() == w and prev.height() == h)
+        self._pixmap_item.setPixmap(pixmap)
+        self._last_rgb = rgb
+        if not same_size or self._scene.sceneRect() != QRectF(0, 0, w, h):
+            self._scene.setSceneRect(0, 0, w, h)
+            self._apply_zoom()
 
     def set_zoom(self, factor: float) -> None:
         self._zoom = max(0.05, min(factor, 32.0))

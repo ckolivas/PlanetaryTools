@@ -78,7 +78,8 @@ class OpticalCorrectionDialog(_FilterDialog):
         # Hand-picked moons, (x, y) in image pixels.
         self._picks: list[tuple[float, float]] = []
         self._measurement: oc.PsfMeasurement | None = None
-        self._maps = None  # protect-background maps for the measurement
+        self._maps = None
+        self._lum_cache: np.ndarray | None = None
         super().__init__("Correct Optical Aberrations", parent)
         self.set_help_text(
             "Uses the moons in the image as its point spread function and "
@@ -330,6 +331,15 @@ class OpticalCorrectionDialog(_FilterDialog):
         if self._saved is not None:
             moons = []
             m = self._saved.luminance
+        elif self._auto:
+            try:
+                found = oc.measure_image_psf(
+                    data, self._input_is_grayscale, auto=True, per_channel=False)
+                moons = [(None, 1.0)]
+                m = found.luminance
+            except oc.NoMoonError:
+                moons = []
+                m = None
         else:
             moons = oc.choose_moons(data, self._input_is_grayscale, self._selection_params())
             m = oc.measure_moons(data, self._input_is_grayscale, moons) if moons else None
@@ -362,7 +372,8 @@ class OpticalCorrectionDialog(_FilterDialog):
                 text = (f"{source}{where} — FWHM {m.fwhm_major:.1f} × {m.fwhm_minor:.1f} px, "
                         f"{m.elongation:.2f}:1 at {m.angle_deg:.0f}°, SNR {m.snr:.0f}")
             self.moon_info.setText(text)
-            self._maps = oc.signal_maps(self._luminance(), m)
+            self._maps = oc._cached_signal_maps(
+                self._luminance(), m, need_snr=oc.ASTIGMATISM_ENABLED)
             amounts = {"coma": m.coma_amount, "trefoil": m.trefoil_amount}
             differing = oc.disagreements(m)
             notes = []
@@ -392,7 +403,9 @@ class OpticalCorrectionDialog(_FilterDialog):
             self._aberration_boxes[key].setText(f"{label} ({100*value:.0f}%)")
 
     def _luminance(self) -> np.ndarray:
-        return oc._plane(self._data(), self._input_is_grayscale)
+        if self._lum_cache is None:
+            self._lum_cache = oc._luminance(self._data(), self._input_is_grayscale)
+        return self._lum_cache
 
     def _refresh_corrected_view(self) -> None:
         """Both thumbnails: the best moon cut from the image, before and after
@@ -427,6 +440,7 @@ class OpticalCorrectionDialog(_FilterDialog):
     # --- params ---------------------------------------------------------
 
     def set_input_brightness(self, data, is_grayscale, **kwargs) -> None:
+        self._lum_cache = None
         super().set_input_brightness(data, is_grayscale, **kwargs)
         self._update_measurement()
 

@@ -6,7 +6,7 @@ from typing import Literal
 
 import numpy as np
 
-from planetary_tools.core.colour import linear_luminance, rgb_to_oklab
+from planetary_tools.core.colour import linear_luminance, rgb_to_oklab_L
 
 ComponentId = Literal[
     "luminance",
@@ -81,9 +81,11 @@ def extract_component_plane(
     if key in ("luminance", "bt709", "rec709"):
         plane = linear_luminance(rgb)
     elif key in ("oklab_l", "oklab", "l"):
-        plane = rgb_to_oklab(rgb)[..., 0]
+        plane = rgb_to_oklab_L(rgb)
     elif key in ("average", "mean", "avg"):
-        plane = (r + g + b) / 3.0
+        plane = np.add(r, g)
+        plane += b
+        plane /= 3.0
     elif key in ("red", "r"):
         plane = r
     elif key in ("green", "g"):
@@ -91,11 +93,14 @@ def extract_component_plane(
     elif key in ("blue", "b"):
         plane = b
     elif key in ("cyan", "c"):
-        plane = 0.5 * (g + b)
+        plane = np.add(g, b)
+        plane *= 0.5
     elif key in ("magenta", "m"):
-        plane = 0.5 * (r + b)
+        plane = np.add(r, b)
+        plane *= 0.5
     elif key in ("yellow", "y"):
-        plane = 0.5 * (r + g)
+        plane = np.add(r, g)
+        plane *= 0.5
     elif key == "invert":
         plane = 1.0 - linear_luminance(rgb)
     else:

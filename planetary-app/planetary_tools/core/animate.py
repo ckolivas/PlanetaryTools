@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 import re
@@ -15,7 +16,7 @@ import av
 import numpy as np
 from PIL import Image
 
-from planetary_tools.core.colour import linear_to_srgb
+from planetary_tools.core.colour import linear_to_srgb_uint8
 from planetary_tools.core.animation_interpolation import build_timeline, interpolate_timeline
 from planetary_tools.io.loader import load_image
 
@@ -87,14 +88,13 @@ def apply_format_suffix(path: Path | str, fmt: str) -> Path:
 
 
 def _to_uint8_srgb(data: np.ndarray) -> np.ndarray:
-    srgb = np.clip(linear_to_srgb(np.asarray(data, dtype=np.float32)), 0.0, 1.0)
-    if srgb.ndim == 2:
-        srgb = np.stack([srgb, srgb, srgb], axis=-1)
-    elif srgb.ndim == 3 and srgb.shape[2] >= 3:
-        srgb = srgb[..., :3]
-    else:
-        raise ValueError(f"Unsupported frame shape: {srgb.shape}")
-    return (srgb * 255.0 + 0.5).astype(np.uint8)
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.ndim == 2:
+        g = linear_to_srgb_uint8(arr)
+        return np.stack([g, g, g], axis=-1)
+    if arr.ndim == 3 and arr.shape[2] >= 3:
+        return linear_to_srgb_uint8(arr[..., :3])
+    raise ValueError(f"Unsupported frame shape: {arr.shape}")
 
 
 def centre_pad_uint8(frame: np.ndarray, canvas_w: int, canvas_h: int) -> np.ndarray:
@@ -223,16 +223,21 @@ def encode_frames(
         _encode_mp4(sequence, path, fps, mp4_crf)
         return AnimationResult(path, len(sequence), w, h, delay, float(fps), fmt)
 
-    pil_rgb = [Image.fromarray(np.asarray(f, dtype=np.uint8), mode="RGB") for f in frames]
-
     if fmt == "gif":
         quality = gif_quality.lower()
         if quality not in _GIF_PRESETS:
             raise ValueError(f"Unknown GIF quality: {gif_quality}")
         colors, dither = _GIF_PRESETS[quality]
-        paletted = [_quantize_gif(im, colors, dither) for im in pil_rgb]
-        # Prepare each source once; the return trip reuses the same pixels
-        # and palette rather than repeating expensive GIF quantization.
+
+        def _prep_gif(f: np.ndarray) -> Image.Image:
+            return _quantize_gif(Image.fromarray(np.asarray(f, dtype=np.uint8), mode="RGB"), colors, dither)
+
+        if len(frames) > 1 and h * w >= 65536:
+            workers = min(len(frames), max(1, os.cpu_count() or 1))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                paletted = list(pool.map(_prep_gif, frames))
+        else:
+            paletted = [_prep_gif(f) for f in frames]
         if back_and_forth:
             paletted = expand_back_and_forth(paletted)
         frame_count = len(paletted)
@@ -245,11 +250,10 @@ def encode_frames(
             duration=delays,
             loop=0,
             optimize=True,
-            # Do not restore to background after each frame. Disposal 2 flashes
-            # a blank canvas at the loop wrap, which looks like a pause.
             disposal=1,
         )
     elif fmt == "apng":
+        pil_rgb = [Image.fromarray(np.asarray(f, dtype=np.uint8), mode="RGB") for f in frames]
         if back_and_forth:
             pil_rgb = expand_back_and_forth(pil_rgb)
         frame_count = len(pil_rgb)
@@ -265,6 +269,7 @@ def encode_frames(
             disposal=0,
         )
     else:
+        pil_rgb = [Image.fromarray(np.asarray(f, dtype=np.uint8), mode="RGB") for f in frames]
         if back_and_forth:
             pil_rgb = expand_back_and_forth(pil_rgb)
         frame_count = len(pil_rgb)
@@ -276,7 +281,6 @@ def encode_frames(
             append_images=pil_rgb[1:],
             duration=delays,
             loop=0,
-            # 100 is lossless; lossy 100 is larger and still not exact.
             lossless=webp_quality == 100,
             quality=webp_quality,
             method=6,
@@ -328,6 +332,7 @@ def write_animation(
         loaded.append(_to_uint8_srgb(doc.data))
 
     padded = pad_frames(loaded)
+    loaded.clear()
     if timeline is not None:
         padded = interpolate_timeline(
             padded, timeline,

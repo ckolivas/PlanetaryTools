@@ -10,7 +10,7 @@ import numpy as np
 from planetary_tools.core.colour import (
     clamp01,
     linear_to_srgb,
-    rgb_to_oklab,
+    max_oklab_L,
     rgb_to_oklab_L,
     scale_rgb_by_oklab_L,
     srgb_to_linear,
@@ -72,6 +72,9 @@ def normalize_levels_params(params: dict[str, Any]) -> dict[str, dict[str, float
     return out
 
 
+_CURVE_BLOCK_SIZE = 65536
+
+
 def _apply_output_curve(
     values: np.ndarray,
     levels: dict[str, float],
@@ -84,9 +87,22 @@ def _apply_output_curve(
     out_min = float(levels["out_min"])
     out_max = float(levels["out_max"])
     out_span = out_max - out_min
-    v = np.asarray(values, dtype=np.float64)
-    v = np.clip(v, 0.0, 1.0) if clamp else np.maximum(v, 0.0)
-    return (out_min + v * out_span).astype(np.float32)
+    src = np.asarray(values)
+    if src.size <= _CURVE_BLOCK_SIZE:
+        v = np.asarray(src, dtype=np.float64)
+        v = np.clip(v, 0.0, 1.0) if clamp else np.maximum(v, 0.0)
+        return (out_min + v * out_span).astype(np.float32)
+    result = np.empty(src.shape, dtype=np.float32)
+    with np.nditer(
+        [src, result], flags=["external_loop", "buffered", "refs_ok"],
+        op_flags=[["readonly"], ["writeonly"]],
+        op_dtypes=[np.float64, np.float32], casting="unsafe",
+        buffersize=_CURVE_BLOCK_SIZE,
+    ) as blocks:
+        for blk, dst in blocks:
+            v = np.clip(blk, 0.0, 1.0) if clamp else np.maximum(blk, 0.0)
+            dst[...] = out_min + v * out_span
+    return result
 
 
 def _apply_input_curve(
@@ -107,11 +123,32 @@ def _apply_input_curve(
     if abs(span) < 1e-10:
         return np.full_like(values, out_min, dtype=np.float32)
 
-    norm = (np.asarray(values, dtype=np.float64) - in_min) / span
-    norm = np.clip(norm, 0.0, 1.0) if clamp else np.maximum(norm, 0.0)
-    if abs(gamma - 1.0) >= 1e-6:
-        norm = np.power(norm, 1.0 / gamma)
-    return norm.astype(np.float32)
+    inv_gamma = 1.0 / gamma
+    do_gamma = abs(gamma - 1.0) >= 1e-6
+    src = np.asarray(values)
+    if src.size <= _CURVE_BLOCK_SIZE:
+        norm = (np.asarray(src, dtype=np.float64) - in_min) / span
+        norm = np.clip(norm, 0.0, 1.0) if clamp else np.maximum(norm, 0.0)
+        if do_gamma:
+            norm = np.power(norm, inv_gamma)
+        return norm.astype(np.float32)
+    result = np.empty(src.shape, dtype=np.float32)
+    with np.nditer(
+        [src, result], flags=["external_loop", "buffered", "refs_ok"],
+        op_flags=[["readonly"], ["writeonly"]],
+        op_dtypes=[np.float64, np.float32], casting="unsafe",
+        buffersize=_CURVE_BLOCK_SIZE,
+    ) as blocks:
+        for blk, dst in blocks:
+            norm = (blk - in_min) / span
+            if clamp:
+                np.clip(norm, 0.0, 1.0, out=norm)
+            else:
+                np.maximum(norm, 0.0, out=norm)
+            if do_gamma:
+                np.power(norm, inv_gamma, out=norm)
+            dst[...] = norm
+    return result
 
 
 def apply_levels_curve(
@@ -144,18 +181,16 @@ def _apply_oklab_l(
     if clamp:
         L_peak = min(L_peak, 1.0)
     out = scale_rgb_by_oklab_L(work, L, L_new, peak=1.0, clamp=clamp)
-    # The curve's peak is an OKLab L, not a channel value: a saturated red at
-    # 1.0 has an L far below it. Scale so the brightest L reaches that peak;
-    # L scales as the cube root of linear RGB, so the factor is a cube. Near
-    # identity this returns the input, rather than dimming it to its L peak.
-    L_out = float(np.max(rgb_to_oklab_L(out)))
+    L_out = max_oklab_L(out)
     if L_out < 1e-7:
         return out
     factor = (L_peak / L_out) ** 3
     if clamp:
-        factor = min(factor, 1.0)  # out's channel peak is 1
-    result = out * np.float32(factor)
-    return clamp01(result) if clamp else result.astype(np.float32)
+        factor = min(factor, 1.0)
+    out *= np.float32(factor)
+    if clamp:
+        np.clip(out, 0.0, 1.0, out=out)
+    return out
 
 
 def _apply_srgb_rgb_output(
@@ -205,7 +240,7 @@ def apply_levels(data: np.ndarray, params: dict[str, Any]) -> np.ndarray:
     rgb = _apply_oklab_l(rgb, channels["L"], clamp=clamp)
     rgb = _apply_srgb_rgb_output(rgb, channels, clamp=clamp)
     rgb = _apply_srgb_rgb_input(rgb, channels, clamp=clamp)
-    return rgb.astype(np.float32)
+    return rgb.astype(np.float32, copy=False)
 
 
 def levels_params_for_preset(params: dict[str, Any]) -> dict[str, Any]:
@@ -220,7 +255,7 @@ def _channel_values(data: np.ndarray, channel: str) -> np.ndarray:
     if channel == "L":
         if rgb.ndim == 2:
             rgb = np.stack([rgb, rgb, rgb], axis=-1)
-        return rgb_to_oklab(rgb)[..., 0].ravel()
+        return rgb_to_oklab_L(rgb).ravel()
     idx = {"R": 0, "G": 1, "B": 2}[channel]
     # Only this channel contributes to its levels histogram. Select it before
     # the transfer, avoiding conversion of the other channels (or mono copies).
@@ -237,11 +272,26 @@ def channel_input_peak(data: np.ndarray, channel: str) -> float:
 
 def _auto_input_range(values: np.ndarray) -> dict[str, float] | None:
     """GIMP-style auto input levels, or ``None`` for a channel with no range."""
-    flat = np.asarray(values, dtype=np.float64).ravel()
-    if flat.size == 0:
+    src = np.asarray(values)
+    if src.size == 0:
         return None
-
-    lo, hi = map(float, np.percentile(flat, [_AUTO_INPUT_LOW_PCT, _AUTO_INPUT_HIGH_PCT]))
+    if src.dtype == np.float32 and src.size > 4096:
+        flat = src.ravel()
+        n = flat.size
+        if np.isfinite(float(flat.min())) and np.isfinite(float(flat.max())):
+            pos_lo = (_AUTO_INPUT_LOW_PCT / 100.0) * (n - 1)
+            pos_hi = (_AUTO_INPUT_HIGH_PCT / 100.0) * (n - 1)
+            i0, j0 = int(np.floor(pos_lo)), int(np.ceil(pos_lo))
+            i1, j1 = int(np.floor(pos_hi)), int(np.ceil(pos_hi))
+            part = np.partition(flat, sorted({i0, j0, i1, j1}))
+            lo = float(part[i0]) + (pos_lo - i0) * (float(part[j0]) - float(part[i0]))
+            hi = float(part[i1]) + (pos_hi - i1) * (float(part[j1]) - float(part[i1]))
+        else:
+            lo, hi = map(float, np.percentile(np.asarray(flat, dtype=np.float64),
+                                              [_AUTO_INPUT_LOW_PCT, _AUTO_INPUT_HIGH_PCT]))
+    else:
+        flat = np.asarray(src, dtype=np.float64).ravel()
+        lo, hi = map(float, np.percentile(flat, [_AUTO_INPUT_LOW_PCT, _AUTO_INPUT_HIGH_PCT]))
     if hi - lo < 1e-10:
         return None
 

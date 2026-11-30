@@ -16,6 +16,7 @@ from planetary_tools.filters.registry import (
     FILTERS,
     apply_filter,
     crop_step_summary,
+    post_process,
     scale_percents,
 )
 from planetary_tools.io.loader import load_image, save_image, supported_extensions
@@ -243,31 +244,33 @@ def _image_paths(folder: Path, recursive: bool) -> list[Path]:
     return paths
 
 
-def _resolve_auto_params(
+def _resolve_auto_params_with_raw(
     filter_id: str,
     data: np.ndarray,
     is_grayscale: bool,
     params: dict[str, Any],
-) -> dict[str, Any]:
-    """If auto is enabled, search per-image amounts and merge into params."""
+) -> tuple[dict[str, Any], np.ndarray | None]:
     merged = dict(params)
     if not merged.get("auto"):
-        return merged
+        return merged, None
 
     per_channel = bool(merged.get("per_channel")) and not is_grayscale
+    raw: np.ndarray | None = None
     if filter_id == "wavelet_sharpen" and per_channel:
-        from planetary_tools.filters.wavelet_auto import auto_wavelet_sharpen_channel_params
+        from planetary_tools.filters.wavelet_auto import _pop_raw, auto_wavelet_sharpen_channel_params
 
         results = auto_wavelet_sharpen_channel_params(
             data,
             target_noise=float(merged.get("target_noise", 3.0)),
             target_contrast=float(merged.get("target_contrast", 15.0)),
         )
+        raw = _pop_raw(data, results)
         amounts = [[r.fine, r.medium, r.coarse, r.chunky] for r in results]
         merged["channel_amounts"] = amounts
         merged.update(zip(("fine", "medium", "coarse", "chunky"), amounts[1]))
     elif filter_id == "adaptive_deconv" and per_channel:
         from planetary_tools.filters.adaptive_deconv_auto import (
+            _pop_raw,
             auto_adaptive_deconv_channel_params,
         )
 
@@ -277,10 +280,11 @@ def _resolve_auto_params(
             target_contrast=float(merged.get("target_contrast", 15.0)),
             adaptive=bool(merged.get("adaptive", True)),
         )
+        raw = _pop_raw(data, results)
         merged["channel_amounts"] = [r.amount for r in results]
         merged["amount"] = results[1].amount
     elif filter_id == "wavelet_sharpen":
-        from planetary_tools.filters.wavelet_auto import auto_wavelet_sharpen_params
+        from planetary_tools.filters.wavelet_auto import _pop_raw, auto_wavelet_sharpen_params
 
         result = auto_wavelet_sharpen_params(
             data,
@@ -289,6 +293,7 @@ def _resolve_auto_params(
             target_contrast=float(merged.get("target_contrast", 15.0)),
             luminance=bool(merged.get("luminance", False)),
         )
+        raw = _pop_raw(data, result)
         merged.update({
             "fine": result.fine,
             "medium": result.medium,
@@ -297,6 +302,7 @@ def _resolve_auto_params(
         })
     elif filter_id == "adaptive_deconv":
         from planetary_tools.filters.adaptive_deconv_auto import (
+            _pop_raw,
             auto_adaptive_deconv_params,
         )
 
@@ -308,7 +314,19 @@ def _resolve_auto_params(
             adaptive=bool(merged.get("adaptive", True)),
             luminance=bool(merged.get("luminance", True)),
         )
+        raw = _pop_raw(data, result)
         merged["amount"] = result.amount
+    return merged, raw
+
+
+def _resolve_auto_params(
+    filter_id: str,
+    data: np.ndarray,
+    is_grayscale: bool,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """If auto is enabled, search per-image amounts and merge into params."""
+    merged, _ = _resolve_auto_params_with_raw(filter_id, data, is_grayscale, params)
     return merged
 
 
@@ -345,8 +363,11 @@ def run_steps(
         if on_start:
             on_start(i, step)
         merged = {**FILTERS[step.filter_id].default_params, **step.params}
-        merged = _resolve_auto_params(step.filter_id, out, is_grayscale, merged)
-        result = apply_filter(step.filter_id, out, is_grayscale, merged)
+        merged, raw = _resolve_auto_params_with_raw(step.filter_id, out, is_grayscale, merged)
+        if raw is not None:
+            result = post_process(raw, is_grayscale, merged, filter_id=step.filter_id)
+        else:
+            result = apply_filter(step.filter_id, out, is_grayscale, merged)
         if cancelled():
             return i
         out = result

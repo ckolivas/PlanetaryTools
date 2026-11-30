@@ -651,27 +651,25 @@ def _near_identity(raw: np.ndarray, source: np.ndarray) -> bool:
 def _stats_from_raw(
     filter_id: str, data: np.ndarray, raw: np.ndarray, is_grayscale: bool,
     *, texture_scale: float | None = None, chromatic: bool | None = None,
+    source_noise: float | None = None,
 ) -> FilterOutputStats:
     brightness = measure_brightness(raw, is_grayscale)
 
     increase: float | None = None
     noise: float | None = None
-    source_noise: float | None = None
     if _canonical_filter_id(filter_id) in ENHANCE_FILTER_IDS:
         increase = brightness_increase_pct(data, raw, is_grayscale)
         if texture_scale is None:
             texture_scale = estimate_texture_scale(data, is_grayscale)
         if chromatic is None:
             chromatic = is_chromatic(data, is_grayscale)
-        source_noise = absolute_noise(
-            data,
-            is_grayscale,
-            texture_scale=texture_scale,
-            chromatic=chromatic,
-        )
-        # Near-identity filters (e.g. all amounts 0): report source noise
-        # exactly so enhance dialogs agree on the same document despite tiny
-        # wavelet/deconv floating-point round-trip differences.
+        if source_noise is None:
+            source_noise = absolute_noise(
+                data,
+                is_grayscale,
+                texture_scale=texture_scale,
+                chromatic=chromatic,
+            )
         if (
             source_noise is not None
             and _near_identity(raw, data)
@@ -695,12 +693,14 @@ def apply_filter_and_output_stats(
     filter_id: str, data: np.ndarray, is_grayscale: bool,
     params: dict[str, Any] | None = None,
     *, texture_scale: float | None = None, chromatic: bool | None = None,
+    source_noise: float | None = None,
 ) -> tuple[np.ndarray, FilterOutputStats]:
     """Evaluate once for both display pixels and pre-clamp preview readouts."""
     merged = _merge_params(FILTERS[filter_id], params)
     raw = run_filter_raw(filter_id, data, is_grayscale, merged)
     stats = _stats_from_raw(filter_id, data, raw, is_grayscale,
-                            texture_scale=texture_scale, chromatic=chromatic)
+                            texture_scale=texture_scale, chromatic=chromatic,
+                            source_noise=source_noise)
     return post_process(raw, is_grayscale, merged, filter_id=filter_id), stats
 
 

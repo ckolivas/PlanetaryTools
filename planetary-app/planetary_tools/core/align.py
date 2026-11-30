@@ -39,6 +39,22 @@ def _registration_structure(
     return smooth - gaussian_filter(smooth, background)
 
 
+def _histogram_percentile_span(counts: np.ndarray) -> float:
+    total = int(counts.sum())
+    if total <= 1:
+        return 0.0
+    cdf = np.cumsum(counts)
+    vals = []
+    for pct in (1.0, 99.0):
+        pos = (pct / 100.0) * (total - 1)
+        lo_rank = int(np.floor(pos))
+        hi_rank = int(np.ceil(pos))
+        v_lo = int(np.searchsorted(cdf, lo_rank, side="right"))
+        v_hi = int(np.searchsorted(cdf, hi_rank, side="right"))
+        vals.append(v_lo + (pos - lo_rank) * (v_hi - v_lo))
+    return float(vals[1] - vals[0])
+
+
 def _seeing_structure_pair(
     reference: np.ndarray, target: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -50,18 +66,25 @@ def _seeing_structure_pair(
     This filtering is for estimation only, never for the exported pixels.
     """
     extents = []
+    smooths = []
     for plane in (reference, target):
         arr = np.asarray(plane, dtype=np.float64)
         if arr.ndim != 2 or not arr.size or not np.isfinite(arr).all():
             raise ValueError("Alignment requires non-empty, finite image planes.")
         smooth = gaussian_filter(arr, 2.0)
+        smooths.append(smooth)
         floor = float(np.percentile(smooth, 10))
         peak = float(smooth.max()) - floor
         if peak > 1e-12:
-            yy, xx = np.nonzero(smooth > floor + 0.2 * peak)
-            extents.append(min(np.diff(np.percentile(yy, [1, 99]))[0],
-                               np.diff(np.percentile(xx, [1, 99]))[0]))
+            mask = smooth > floor + 0.2 * peak
+            extents.append(min(
+                _histogram_percentile_span(mask.sum(axis=1)),
+                _histogram_percentile_span(mask.sum(axis=0)),
+            ))
     sigma = max(2.0, 0.025 * max(extents, default=0.0))
+    if sigma == 2.0:
+        bg = 4 * sigma
+        return tuple(s - gaussian_filter(s, bg) for s in smooths)
     return tuple(_registration_structure(p, smoothing=sigma, background=4 * sigma)
                  for p in (reference, target))
 
@@ -97,9 +120,18 @@ def _vertical_limb_correction(reference: np.ndarray, target: np.ndarray) -> floa
         peak = float(smooth.max()) - floor
         if peak < 1e-12:
             return 0.0
-        distance = distance_transform_edt(smooth > floor + .06 * peak)
-        cy, cx = np.unravel_index(np.argmax(distance), distance.shape)
-        disks.append((float(distance[cy, cx]), cy, cx))
+        mask = smooth > floor + .06 * peak
+        ys = np.flatnonzero(mask.any(axis=1))
+        xs = np.flatnonzero(mask.any(axis=0))
+        if ys.size and xs.size:
+            mh, mw = mask.shape
+            y0, y1 = max(0, int(ys[0]) - 1), min(mh, int(ys[-1]) + 2)
+            x0, x1 = max(0, int(xs[0]) - 1), min(mw, int(xs[-1]) + 2)
+            distance = distance_transform_edt(mask[y0:y1, x0:x1])
+            ly, lx = np.unravel_index(np.argmax(distance), distance.shape)
+            disks.append((float(distance[ly, lx]), int(ly) + y0, int(lx) + x0))
+        else:
+            disks.append((0.0, 0, 0))
     # Glow can expand this low-threshold mask and move its centre. Prefer the
     # more compact disk so a glowing reference does not put the limb windows
     # outside the sharper target's edges. Both are already in reference space.
@@ -167,14 +199,16 @@ def _refine_alignment(
     ``angle_span`` bounds local refinement around the coarse rotation seed.
     """
     angle, dy, dx = initial
-    # Limit work to the useful part of the reference, retaining a sky margin.
     magnitude = np.abs(reference)
     peak = float(magnitude.max())
-    if peak < 1e-12 or float(np.max(np.abs(target))) < 1e-12:
+    tgt_peak = max(abs(float(target.min())), abs(float(target.max())))
+    if peak < 1e-12 or tgt_peak < 1e-12:
         return 0.0, 0.0, 0.0, 0.0
-    yy, xx = np.nonzero(magnitude > 0.01 * peak)
-    y0, y1 = max(0, int(yy.min()) - 8), min(reference.shape[0], int(yy.max()) + 9)
-    x0, x1 = max(0, int(xx.min()) - 8), min(reference.shape[1], int(xx.max()) + 9)
+    sig = magnitude > 0.01 * peak
+    ys = np.flatnonzero(sig.any(axis=1))
+    xs = np.flatnonzero(sig.any(axis=0))
+    y0, y1 = max(0, int(ys[0]) - 8), min(reference.shape[0], int(ys[-1]) + 9)
+    x0, x1 = max(0, int(xs[0]) - 8), min(reference.shape[1], int(xs[-1]) + 9)
     stride = max(1, int(np.ceil(np.sqrt((y1 - y0) * (x1 - x0) / 100_000))))
     y, x = np.mgrid[y0:y1:stride, x0:x1:stride].astype(np.float64)
     values = reference[y0:y1:stride, x0:x1:stride].ravel().copy()
@@ -183,24 +217,25 @@ def _refine_alignment(
     if norm < 1e-12:
         return 0.0, 0.0, 0.0, 0.0
     values /= norm
-    # Include the zero sky in the spline prefilter as well as the sampler;
-    # otherwise edge coefficients do not reconstruct an identity match.
     padding = 12
     coefficients = spline_filter(np.pad(target, padding), order=3)
     cy, cx = (np.asarray(reference.shape) - 1) / 2.0
+    yc = (y - cy).ravel()
+    xc = (x - cx).ravel()
+    coords = np.empty((2, yc.size), dtype=np.float64)
     rotate = max_angle > 0.0
 
     def residual(params: np.ndarray) -> np.ndarray:
         theta, sy, sx = params if rotate else (angle, *params)
         c, s = np.cos(np.deg2rad(theta)), np.sin(np.deg2rad(theta))
-        yt, xt = y - cy - sy, x - cx - sx
+        yt = yc - sy
+        xt = xc - sx
+        coords[0] = c * yt + s * xt + cy + padding
+        coords[1] = -s * yt + c * xt + cx + padding
         samples = map_coordinates(
-            coefficients, [c * yt + s * xt + cy + padding,
-                           -s * yt + c * xt + cx + padding],
-            # Ordinary constant mode jumps to zero just outside the last pixel,
-            # which can trap numerical derivatives at integer shifts/angles.
+            coefficients, coords,
             order=3, prefilter=False, mode="grid-constant", cval=0.0,
-        ).ravel()
+        )
         samples -= samples.mean()
         samples /= max(float(np.sqrt(np.sum(samples * samples))), 1e-12)
         return samples - values

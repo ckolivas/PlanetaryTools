@@ -221,11 +221,15 @@ def is_chromatic(data: np.ndarray, is_grayscale: bool) -> bool:
     mx = np.maximum(np.maximum(r, g), b).astype(np.float64, copy=False)
     peak = float(mx.max())
     mask = mx > 0.05 * max(peak, 1e-12)
-    if np.count_nonzero(mask) < _MIN_SAMPLES:
+    n_sig = int(np.count_nonzero(mask))
+    if n_sig < _MIN_SAMPLES:
         return False
-    mn = np.minimum(np.minimum(r, g), b)
     selected_max = mx[mask]
-    selected_min = np.asarray(mn[mask], dtype=np.float64)
+    if n_sig * 2 < mask.size:
+        selected_min = np.asarray(np.minimum(np.minimum(r[mask], g[mask]), b[mask]), dtype=np.float64)
+    else:
+        mn = np.minimum(np.minimum(r, g), b)
+        selected_min = np.asarray(mn[mask], dtype=np.float64)
     sat = (selected_max - selected_min) / (selected_max + 1e-8)
     return float(np.median(sat)) > _CHROMA_SAT_THRESHOLD
 

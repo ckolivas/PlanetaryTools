@@ -123,7 +123,7 @@ def _compose_channels(assignment: dict[str, str], align: bool) -> np.ndarray:
     """Load, optionally align, and stack the channel files as one RGB image."""
     channels: dict[str, np.ndarray] = {}
     for name, path in assignment.items():
-        channels[name] = load_image(path).data[..., 0]
+        channels[name] = load_image(path, pin_noise=False).data[..., 0]
     if len({arr.shape for arr in channels.values()}) != 1:
         raise ValueError("All channel images must have identical dimensions.")
     if align and len(channels) > 1:
@@ -877,19 +877,35 @@ class MainWindow(QMainWindow):
             return
         if self._preview.is_active:
             data = self._preview.display_data()
-            rgb = self._difference_rgb(data)
-            dlg = self._active_filter_dlg
-            if rgb is None and data is not None and dlg is not None and dlg.luminance_view_shown():
-                rgb = luminance_display_rgb(data)
-            if rgb is not None:
-                self._canvas.show_rgb_uint8(rgb)
-                return
             if data is not None:
-                # A coloured caption can turn a mono preview into RGB before
-                # the document's colour mode changes on Apply.
-                rgb = array_to_display_rgb(data, data.ndim == 2)
-                self._canvas.show_rgb_uint8(rgb)
-                return
+                dlg = self._active_filter_dlg
+                original = self._preview.original_data()
+                is_diff = bool(
+                    dlg is not None and dlg.difference_shown() and original is not None
+                    and data is not original and data.shape == original.shape
+                )
+                is_luma = (not is_diff and dlg is not None and dlg.luminance_view_shown())
+                mode = "diff" if is_diff else ("luma" if is_luma else "normal")
+                cache = getattr(self, "_display_rgb_cache", None)
+                if cache is None:
+                    cache = self._display_rgb_cache = {}
+                key = (id(data), mode)
+                hit = cache.get(key)
+                if hit is not None and hit[0] is data:
+                    self._canvas.show_rgb_uint8(hit[1])
+                    return
+                if is_diff:
+                    rgb = self._difference_rgb(data)
+                elif is_luma:
+                    rgb = luminance_display_rgb(data)
+                else:
+                    rgb = array_to_display_rgb(data, data.ndim == 2)
+                if rgb is not None:
+                    while len(cache) >= 4:
+                        cache.pop(next(iter(cache)))
+                    cache[key] = (data, rgb)
+                    self._canvas.show_rgb_uint8(rgb)
+                    return
         self._canvas.refresh()
 
     def _difference_rgb(self, data: np.ndarray | None) -> np.ndarray | None:
@@ -1422,6 +1438,9 @@ class MainWindow(QMainWindow):
             self._filter_dock.hide()
             self._filter_dialog_open = False
             self._difference_base = None
+            cache = getattr(self, "_display_rgb_cache", None)
+            if cache is not None:
+                cache.clear()
 
     def _update_dialog_brightness(self) -> None:
         dlg = getattr(self, "_active_filter_dlg", None)
@@ -1565,7 +1584,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            sec_doc = run_waiting(load_image, path)
+            sec_doc = run_waiting(load_image, path, pin_noise=False)
         except Exception as exc:
             QMessageBox.critical(self, "Load failed", str(exc))
             return
@@ -2019,6 +2038,7 @@ class MainWindow(QMainWindow):
         self._preview.start(self._document.data, self._document.is_grayscale)
         dlg.params_changed.connect(update_caption)
         dlg.preview_toggled.connect(self._preview.set_preview_enabled)
+        result = None
         try:
             update_caption()
             self._preview.set_preview_enabled(dlg.preview.isChecked())
@@ -2034,7 +2054,8 @@ class MainWindow(QMainWindow):
             dlg.preview_toggled.disconnect(self._preview.set_preview_enabled)
             if self._preview.is_active:
                 self._preview.finish(apply=False)
-            self._canvas.refresh()
+            if result is None:
+                self._canvas.refresh()
             self._filter_dialog_open = False
             dlg.deleteLater()
         if result is not None:
@@ -2069,6 +2090,7 @@ class MainWindow(QMainWindow):
         self._preview.start(self._document.data, self._document.is_grayscale)
         dlg.params_changed.connect(update_rotation)
         dlg.preview_toggled.connect(self._preview.set_preview_enabled)
+        result = None
         try:
             update_rotation()
             self._preview.set_preview_enabled(dlg.preview.isChecked())
@@ -2086,7 +2108,8 @@ class MainWindow(QMainWindow):
             dlg.preview_toggled.disconnect(self._preview.set_preview_enabled)
             if self._preview.is_active:
                 self._preview.finish(apply=False)
-            self._canvas.refresh()
+            if result is None:
+                self._canvas.refresh()
             self._filter_dialog_open = False
             dlg.deleteLater()
         if result is None:

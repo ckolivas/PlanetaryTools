@@ -53,14 +53,15 @@ import base64
 from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
-from numpy.fft import irfft2, rfft2
 from scipy import ndimage, optimize
+from scipy.fft import irfft2, rfft2
 
 from planetary_tools.filters.moon_enhance import (
     DEFAULT_PLANET_FLOOR,
     MoonDetection,
     SELECT_SEARCH_PX,
     _cached_detections,
+    _fingerprint,
     locate_selected_moon,
     _luminance,
 )
@@ -322,7 +323,7 @@ def _cut(plane: np.ndarray, cx: int, cy: int, half: int) -> np.ndarray | None:
     h, w = plane.shape
     if cx - half < 0 or cy - half < 0 or cx + half >= w or cy + half >= h:
         return None
-    return plane[cy-half:cy+half+1, cx-half:cx+half+1].copy()
+    return np.array(plane[cy-half:cy+half+1, cx-half:cx+half+1], dtype=np.float64, copy=True)
 
 
 def _axis_fwhm(psf: np.ndarray, angle: float) -> float:
@@ -365,7 +366,7 @@ def measure_psf(
     ``neighbours`` are (x, y, fwhm) of other moons to mask out of the stamp.
     Returns None when no usable moon is there (off the edge, flat or empty).
     """
-    plane = np.asarray(plane, dtype=np.float64)
+    plane = np.asarray(plane)
     h, w = plane.shape
     cx, cy = int(round(x)), int(round(y))
     # First pass: a small stamp to size the PSF.
@@ -695,21 +696,12 @@ def _neighbours_of(
             if np.hypot(d.x - x, d.y - y) >= 2.0 and d.peak_l >= _NEIGHBOUR_FRAC*peak]
 
 
-def auto_select_moons(
-    data: np.ndarray, is_grayscale: bool,
-) -> list[tuple[MoonChoice, float]]:
-    """Suitable moons, best first, with their weights for combining.
-
-    Bright enough, compact, isolated, unclipped and off the planet's glow;
-    moons scoring under a quarter of the best are left out.
-    """
-    lum = _plane(data, is_grayscale)
-    detections = _candidates(lum)
+def _auto_select_moons_with_psf(
+    lum: np.ndarray, detections: list[MoonDetection],
+) -> list[tuple[MoonChoice, float, PsfMeasurement]]:
     top = float(lum.max())
     if not detections:
         return []
-    # Faint blips (a quantisation step or noise knot) measure deceptively
-    # compact, so only sources within reach of the strongest moon compete.
     strongest = max(d.snr for d in detections)
     floor = max(_AUTO_MIN_SNR, _AUTO_RELATIVE_SNR*min(strongest, _AUTO_SNR_CAP))
     measured = []
@@ -718,33 +710,40 @@ def auto_select_moons(
             continue
         m = measure_psf(lum, d.x, d.y, neighbours=_neighbours_of(detections, d.x, d.y, d.peak_l),
                         snr=d.snr)
-        # A hot pixel or noise spike, not a moon blurred by the optics.
         if m is None or m.fwhm_minor < _MIN_FWHM:
             continue
         measured.append((d, m, float(np.sqrt(m.fwhm_major*m.fwhm_minor))))
     if not measured:
         return []
-    # Every moon shares the PSF; far smaller than the typical source is noise.
     typical = float(np.median([size for *_, size in measured]))
     measured = [item for item in measured if item[2] >= _MIN_SIZE_FRAC*typical]
     compact = min(size for *_, size in measured)
-    scored: list[tuple[float, MoonChoice]] = []
+    scored: list[tuple[float, MoonChoice, PsfMeasurement]] = []
     for d, m, size in measured:
-        # Bright neighbours overlapping the stamp cost accuracy even when masked.
         crowd = sum(1 for o in detections if o is not d
                     and np.hypot(o.x - d.x, o.y - d.y) < m.radius + o.fwhm
                     and o.peak_l >= 0.2*d.peak_l)
-        # Brightness beyond the cap only breaks ties between equal sizes;
-        # a resolved disc such as Titan loses to a smaller moon.
-        # A moon on the planet's glow is measured less reliably.
         glow = 1.0/(1.0 + (m.background_slope/_GLOW_PENALTY_FRAC)**2)
         score = (min(d.snr, _AUTO_SNR_CAP)*(compact/size)**_COMPACT_POWER
                  * 0.5**crowd * glow * (1.0 + 0.02*np.log10(1.0 + d.snr)))
-        scored.append((score, MoonChoice(m.x, m.y, d.snr, size, True)))
+        scored.append((score, MoonChoice(m.x, m.y, d.snr, size, True), m))
     scored.sort(key=lambda item: item[0], reverse=True)
     best = scored[0][0]
-    return [(choice, score/best) for score, choice in scored
+    return [(choice, score/best, m) for score, choice, m in scored
             if score >= _COMBINE_MIN_SCORE*best]
+
+
+def auto_select_moons(
+    data: np.ndarray, is_grayscale: bool,
+) -> list[tuple[MoonChoice, float]]:
+    """Suitable moons, best first, with their weights for combining.
+
+    Bright enough, compact, isolated, unclipped and off the planet's glow;
+    moons scoring under a quarter of the best are left out.
+    """
+    lum = _luminance(data, is_grayscale)
+    detections = _candidates(lum)
+    return [(choice, weight) for choice, weight, _ in _auto_select_moons_with_psf(lum, detections)]
 
 
 def auto_select_moon(data: np.ndarray, is_grayscale: bool) -> MoonChoice | None:
@@ -839,14 +838,29 @@ def choose_moons(
     return [(choice, 1.0) for choice in chosen]
 
 
+def _measure_moons_with(
+    lum: np.ndarray, detections: list[MoonDetection],
+    moons: list[tuple[MoonChoice, float]], plane: np.ndarray | None = None,
+) -> PsfMeasurement | None:
+    target = lum if plane is None else plane
+    h, w = lum.shape
+    ms = []
+    for choice, _ in moons:
+        iy, ix = int(round(choice.y)), int(round(choice.x))
+        peak = float(lum[min(max(iy, 0), h - 1), min(max(ix, 0), w - 1)])
+        ms.append(measure_psf(target, choice.x, choice.y,
+                              neighbours=_neighbours_of(detections, choice.x, choice.y, peak),
+                              snr=choice.snr))
+    return combine_measurements(ms, [w for _, w in moons])
+
+
 def measure_moons(
     data: np.ndarray, is_grayscale: bool, moons: list[tuple[MoonChoice, float]],
     plane: np.ndarray | None = None,
 ) -> PsfMeasurement | None:
     """The weighted combination of the moons' PSFs measured on ``plane``."""
-    return combine_measurements(
-        [measure_choice(data, is_grayscale, c, plane=plane) for c, _ in moons],
-        [w for _, w in moons])
+    lum = _luminance(data, is_grayscale)
+    return _measure_moons_with(lum, _candidates(lum), moons, plane=plane)
 
 
 def elongation_differs(m: PsfMeasurement) -> bool:
@@ -885,10 +899,19 @@ def measure_choice(
 
 
 def _otf(kernel: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
-    r = kernel.shape[0]//2
+    kh, kw = kernel.shape
+    r = kh // 2
     k = np.zeros(shape, dtype=np.float64)
-    k[:kernel.shape[0], :kernel.shape[1]] = kernel
-    return rfft2(np.roll(k, (-r, -r), axis=(0, 1)))
+    if kh <= shape[0] and kw <= shape[1]:
+        k[:kh - r, :kw - r] = kernel[r:, r:]
+        if r:
+            k[:kh - r, -r:] = kernel[r:, :r]
+            k[-r:, :kw - r] = kernel[:r, r:]
+            k[-r:, -r:] = kernel[:r, :r]
+    else:
+        k[:kh, :kw] = kernel
+        k = np.roll(k, (-r, -r), axis=(0, 1))
+    return rfft2(k, workers=-1)
 
 
 def _phase_otf(
@@ -910,22 +933,37 @@ def _phase_otf(
     weight = power/(power + (_NOISE_FLOOR_SIGMAS*m.spectral_noise)**2 + 1e-30)
     fy = np.fft.fftfreq(shape[0])[:, None]
     fx = np.fft.rfftfreq(shape[1])[None, :]
-    # A flare reaching further than the core is corrected out to its tip.
     f0 = _PHASE_LOW_FREQ/max(m.fwhm_major, m.flare_radius - 0.5*m.fwhm_major, 1.0)
-    weight = weight*(1.0 - np.exp(-(fx*fx + fy*fy)/(f0*f0)))
+    weight *= 1.0 - np.exp(-(fx*fx + fy*fy)/(f0*f0))
     phase = np.exp(-1j*weight*delta)
-    # Coma and trefoil move light within the PSF: the kernel cannot reach
-    # further than the moon's blur, and anything beyond is measurement noise.
-    kernel = irfft2(phase, shape)
-    dy = (np.fft.fftfreq(shape[0])*shape[0])[:, None]
-    dx = (np.fft.fftfreq(shape[1])*shape[1])[None, :]
-    dist = np.hypot(dy, dx)
+    kernel = irfft2(phase, shape, workers=-1, overwrite_x=True)
     reach = max(3.0, _PHASE_KERNEL_REACH*m.radius)
+    rad = int(np.ceil(reach))
+    sh, sw = shape
+    if 2*rad < sh and 2*rad < sw:
+        iy = np.r_[0:rad, sh - rad:sh]
+        ix = np.r_[0:rad, sw - rad:sw]
+        dy = (np.fft.fftfreq(sh)*sh)[iy][:, None]
+        dx = (np.fft.fftfreq(sw)*sw)[ix][None, :]
+        dist = np.hypot(dy, dx)
+        window = np.where(dist <= 0.7*reach, 1.0, np.where(
+            dist >= reach, 0.0, 0.5*(1.0 + np.cos(np.pi*(dist - 0.7*reach)/(0.3*reach)))))
+        sub = kernel[np.ix_(iy, ix)] * window
+        sub /= sub.sum()
+        out = np.zeros(shape, dtype=np.float64)
+        out[:rad, :rad] = sub[:rad, :rad]
+        out[:rad, -rad:] = sub[:rad, rad:]
+        out[-rad:, :rad] = sub[rad:, :rad]
+        out[-rad:, -rad:] = sub[rad:, rad:]
+        return rfft2(out, workers=-1)
+    dy = (np.fft.fftfreq(sh)*sh)[:, None]
+    dx = (np.fft.fftfreq(sw)*sw)[None, :]
+    dist = np.hypot(dy, dx)
     window = np.where(dist <= 0.7*reach, 1.0, np.where(
         dist >= reach, 0.0, 0.5*(1.0 + np.cos(np.pi*(dist - 0.7*reach)/(0.3*reach)))))
     kernel *= window
     kernel /= kernel.sum()
-    return rfft2(kernel)
+    return rfft2(kernel, workers=-1)
 
 
 def correction_otf(
@@ -974,14 +1012,8 @@ def _soft_step(x: np.ndarray, low: float, high: float) -> np.ndarray:
 
 
 def _signal_maps(
-    lum: np.ndarray, sigma_minor: float, sigma_major: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Sky mask (1 on the planet, its glow and moons; 0 on sky holding only
-    noise) and the per-pixel signal-to-noise above the sky level.
-
-    The noise is measured on the quieter half of the background-subtracted
-    image (a 16-bit stack's sky is flat quantisation steps, where a MAD is 0).
-    """
+    lum: np.ndarray, sigma_minor: float, sigma_major: float, *, need_snr: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
     lum = np.asarray(lum, dtype=np.float64)
     h, w = lum.shape
     small = ndimage.zoom(lum, 0.25, order=1)
@@ -990,20 +1022,17 @@ def _signal_maps(
     resid = lum - bg
     s = max(1.0, float(sigma_minor))
     noise = resid - ndimage.gaussian_filter(resid, 2.0)
-    quiet = np.abs(resid) <= np.percentile(np.abs(resid), 50)
+    abs_resid = np.abs(resid)
+    quiet = abs_resid <= np.median(abs_resid)
     smooth = ndimage.gaussian_filter(resid, s)
     sigma = float(np.std(ndimage.gaussian_filter(noise, s)[quiet])) + 1e-12
     mask = _soft_step(smooth/sigma, _SIGNAL_LOW_SIGMA, _SIGNAL_HIGH_SIGMA)
     reach = max(1.0, _MASK_REACH_PER_SIGMA*float(sigma_major))
     mask = ndimage.maximum_filter(mask, size=2*int(np.ceil(reach)) + 1)
     mask = np.clip(ndimage.gaussian_filter(mask, max(1.0, reach/3.0)), 0.0, 1.0)
+    if not need_snr:
+        return mask, None
     pixel_sigma = float(np.std(noise[quiet])) + 1e-12
-    # Signal for the boost is measured against the sky level, not the local
-    # median: next to the planet that median is raised by its own glow, so the
-    # bright gaps between rings and globe and the ring shadow read as empty,
-    # got no boost beside a fully boosted limb, and sharpening turned the
-    # seams into dark hooks (2026-11-21 IR642: after Wavelet Auto, limb
-    # undershoot 1.24% of the peak, 0.62% with the sky level).
     sky = float(np.percentile(bg, 5))
     signal = ndimage.gaussian_filter(lum - sky, 1.0)
     return mask, signal/pixel_sigma
@@ -1014,7 +1043,7 @@ def spectral_snr(plane: np.ndarray, m: PsfMeasurement) -> np.ndarray:
     ``correct_plane`` pads it (rfft2 layout)."""
     plane = np.asarray(plane, dtype=np.float64)
     pad = _plane_pad(plane.shape, m)
-    return _spectral_snr(rfft2(np.pad(plane, pad, mode="reflect")))
+    return _spectral_snr(rfft2(np.pad(plane, pad, mode="reflect"), workers=-1))
 
 
 def _plane_pad(shape: tuple[int, ...], m: PsfMeasurement) -> int:
@@ -1105,6 +1134,34 @@ class ImagePsf:
     source: str = ""
 
 
+_PSF_CACHE: dict[tuple, ImagePsf] = {}
+_SIGNAL_MAPS_CACHE: dict[tuple, tuple[np.ndarray, np.ndarray | None]] = {}
+_CACHE_MAX = 4
+
+
+def _cache_put(cache: dict, key: tuple, value) -> None:
+    while len(cache) >= _CACHE_MAX:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
+def _cached_signal_maps(
+    lum: np.ndarray, m: PsfMeasurement, *, need_snr: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    fp = _fingerprint(lum)
+    key_full = (fp, round(float(m.sigma_minor), 6), round(float(m.sigma_major), 6), True)
+    hit = _SIGNAL_MAPS_CACHE.get(key_full)
+    if hit is not None:
+        return hit if need_snr else (hit[0], None)
+    key = (fp, round(float(m.sigma_minor), 6), round(float(m.sigma_major), 6), need_snr)
+    hit = _SIGNAL_MAPS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    res = signal_maps(lum, m, need_snr=need_snr)
+    _cache_put(_SIGNAL_MAPS_CACHE, key, res)
+    return res
+
+
 def measure_image_psf(
     data: np.ndarray, is_grayscale: bool, *, auto: bool = True,
     moon_x: float = -1.0, moon_y: float = -1.0, per_channel: bool = True,
@@ -1112,26 +1169,47 @@ def measure_image_psf(
 ) -> ImagePsf:
     """Measure the image's PSF on its moons; raises NoMoonError."""
     arr = np.asarray(data, dtype=np.float32)
-    moons = choose_moons(arr, is_grayscale, {"auto": auto, "moons": moons,
-                                             "moon_x": moon_x, "moon_y": moon_y})
-    if not moons:
-        if auto:
+    need_channels = bool(per_channel and not is_grayscale and arr.ndim >= 3)
+    picks_key = tuple((round(float(p[0]), 4), round(float(p[1]), 4)) for p in (moons or ()) if len(p) >= 2)
+    fp = _fingerprint(arr)
+    key_full = (fp, bool(is_grayscale), bool(auto), picks_key, round(float(moon_x), 4), round(float(moon_y), 4), True)
+    hit = _PSF_CACHE.get(key_full)
+    if hit is not None:
+        return hit if need_channels else ImagePsf(hit.luminance)
+    key = (fp, bool(is_grayscale), bool(auto), picks_key, round(float(moon_x), 4), round(float(moon_y), 4), need_channels)
+    hit = _PSF_CACHE.get(key)
+    if hit is not None:
+        return hit
+    lum = _luminance(arr, is_grayscale)
+    detections = _candidates(lum)
+    if auto:
+        auto_res = _auto_select_moons_with_psf(lum, detections)
+        if not auto_res:
             raise NoMoonError("No suitable moon found for Correct Optical Aberrations.")
-        raise NoMoonError("No moon selected: click a moon or drag a box around it.")
-    base = measure_moons(arr, is_grayscale, moons)
+        chosen_moons = [(c, w) for c, w, _ in auto_res]
+        base = combine_measurements([m for _, _, m in auto_res], [w for _, w, _ in auto_res])
+    else:
+        chosen_moons = choose_moons(arr, is_grayscale, {"auto": False, "moons": moons,
+                                                        "moon_x": moon_x, "moon_y": moon_y})
+        if not chosen_moons:
+            raise NoMoonError("No moon selected: click a moon or drag a box around it.")
+        base = _measure_moons_with(lum, detections, chosen_moons)
     if base is None:
-        choice = moons[0][0]
+        choice = chosen_moons[0][0]
         raise NoMoonError(
             f"Could not measure a PSF at ({choice.x:.0f}, {choice.y:.0f}).")
-    if not per_channel or is_grayscale or arr.ndim == 2:
-        return ImagePsf(base)
+    if not need_channels:
+        res = ImagePsf(base)
+        _cache_put(_PSF_CACHE, key, res)
+        return res
     channels = []
     for c in range(arr.shape[2]):
-        mc = measure_moons(arr, is_grayscale, moons, plane=arr[..., c])
-        # A channel too faint to measure well falls back to luminance.
+        mc = _measure_moons_with(lum, detections, chosen_moons, plane=arr[..., c])
         ok = mc is not None and mc.spectral_noise <= 4*max(base.spectral_noise, 1e-4)
         channels.append(mc if ok else None)
-    return ImagePsf(base, tuple(channels))
+    res = ImagePsf(base, tuple(channels))
+    _cache_put(_PSF_CACHE, key, res)
+    return res
 
 
 def correct_optical_aberrations(
@@ -1167,7 +1245,8 @@ def correct_optical_aberrations(
 
     mask = snr = None
     if protect_background:
-        mask, snr = signal_maps(_plane(arr, is_grayscale), base)
+        mask, snr = _cached_signal_maps(_luminance(arr, is_grayscale), base,
+                                        need_snr=bool(astigmatism and max_boost > 1.0))
     settings = dict(target_size=target_size, max_boost=max_boost,
                     astigmatism=astigmatism, coma=coma, trefoil=trefoil)
 
@@ -1177,10 +1256,11 @@ def correct_optical_aberrations(
         out = correct_plane(arr[..., 0], base, mask, snr, **settings)
         return np.repeat(out[..., None], arr.shape[2], axis=2)
     channels = found.channels if per_channel and found.channels else (None,)*arr.shape[2]
+    otf_cache: dict[tuple, np.ndarray] = {}
     out = np.empty_like(arr)
     for c in range(arr.shape[2]):
         m = channels[c] if c < len(channels) and channels[c] is not None else base
-        out[..., c] = correct_plane(arr[..., c], m, mask, snr, **settings)
+        out[..., c] = correct_plane(arr[..., c], m, mask, snr, _otf_cache=otf_cache, **settings)
     return out
 
 
@@ -1281,9 +1361,11 @@ def psf_preview(m: PsfMeasurement, **settings) -> tuple[np.ndarray, np.ndarray]:
     return m.psf, corrected[r:-r, r:-r]
 
 
-def signal_maps(lum: np.ndarray, m: PsfMeasurement) -> tuple[np.ndarray, np.ndarray]:
+def signal_maps(
+    lum: np.ndarray, m: PsfMeasurement, *, need_snr: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
     """Protect-background maps for the image: sky mask and per-pixel SNR."""
-    mask, snr = _signal_maps(lum, m.sigma_minor, m.sigma_major)
+    mask, snr = _signal_maps(lum, m.sigma_minor, m.sigma_major, need_snr=need_snr)
     return mask.astype(np.float32), snr
 
 
@@ -1292,6 +1374,7 @@ def correct_plane(
     *, target_size: float = 100.0, max_boost: float = 1.0,
     astigmatism: bool = False, coma: bool = True, trefoil: bool = True,
     frequency_snr: np.ndarray | None = None,
+    _otf_cache: dict[tuple, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Correct one image plane; ``mask``/``snr`` None leaves noise unprotected.
 
@@ -1304,28 +1387,38 @@ def correct_plane(
     plane = np.asarray(plane, dtype=np.float32)
     pad = _plane_pad(plane.shape, m)
     padded = np.pad(plane.astype(np.float64), pad, mode="reflect")
-    spectrum = rfft2(padded)
+    spectrum = rfft2(padded, workers=-1)
     shape = padded.shape
-    if mask is None:
-        freq_snr = None  # unprotected: the full correction
+    need_astig = bool(astigmatism and max_boost > 1.0)
+    if mask is None or not need_astig:
+        freq_snr = None
     elif frequency_snr is None:
         freq_snr = _spectral_snr(spectrum)
     else:
         freq_snr = _resample_spectrum(frequency_snr, shape)
-    others = correction_otf(m, shape, target_size, max_boost, astigmatism=False,
-                            coma=coma, trefoil=trefoil)
+    otf_key = (id(m), shape, coma, trefoil)
+    if _otf_cache is not None and otf_key in _otf_cache:
+        others = _otf_cache[otf_key]
+    else:
+        others = correction_otf(m, shape, target_size, max_boost, astigmatism=False,
+                                coma=coma, trefoil=trefoil)
+        if _otf_cache is not None:
+            _otf_cache[otf_key] = others
 
     def ellipse_for(boost: float) -> np.ndarray:
         return _limit_boost(_ellipse_otf(m, shape, target_size, boost), freq_snr)
 
-    def run(boost: float, astig: bool) -> np.ndarray:
+    def run(boost: float, astig: bool, consume_spectrum: bool = False) -> np.ndarray:
         k = others*ellipse_for(boost) if astig else others
-        return irfft2(spectrum*k, shape)[pad:-pad, pad:-pad]
+        if consume_spectrum:
+            np.multiply(spectrum, k, out=spectrum)
+            return irfft2(spectrum, shape, workers=-1, overwrite_x=True)[pad:-pad, pad:-pad]
+        return irfft2(spectrum*k, shape, workers=-1, overwrite_x=True)[pad:-pad, pad:-pad]
 
     if mask is None:
-        return run(max_boost, astigmatism).astype(np.float32)
-    if not astigmatism or max_boost <= 1.0:
-        corrected = run(max_boost, False)
+        return run(max_boost, astigmatism, consume_spectrum=True).astype(np.float32)
+    if not need_astig:
+        corrected = run(max_boost, False, consume_spectrum=True)
     else:
         snr_pad = np.pad(snr, pad, mode="reflect")
         g = max(float(max_boost), 1.0)
@@ -1358,7 +1451,8 @@ def moon_preview(
     crop = lum[y0:y1, x0:x1]
     mask = snr = None
     if maps is not None:
-        mask, snr = maps[0][y0:y1, x0:x1], maps[1][y0:y1, x0:x1]
+        mask = maps[0][y0:y1, x0:x1]
+        snr = None if maps[1] is None else maps[1][y0:y1, x0:x1]
     corrected = correct_plane(crop, m, mask, snr, frequency_snr=frequency_snr, **settings)
     sy, sx = cy - y0, cx - x0
     window = (slice(max(0, sy - r), sy + r + 1), slice(max(0, sx - r), sx + r + 1))

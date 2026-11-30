@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import math
+import os
 from pathlib import Path
 import re
 from fractions import Fraction
@@ -121,11 +123,13 @@ def interpolate_pair(first: np.ndarray, last: np.ndarray, intervals: int) -> lis
     if first.shape != last.shape or first.ndim != 3 or first.shape[2] != 3:
         raise ValueError("Motion interpolation needs matching RGB frame sizes.")
     h, w = first.shape[:2]
-    # minterpolate needs at least two 8-pixel blocks per dimension. Pad tiny
-    # test/cropped images without changing the returned canvas dimensions.
     ph, pw = max(32, h), max(32, w)
-    frames = [np.pad(np.asarray(frame, dtype=np.uint8), ((0, ph-h), (0, pw-w), (0, 0)))
-              for frame in (first, last)]
+    need_pad = (ph != h or pw != w)
+    if need_pad:
+        frames = [np.pad(np.asarray(frame, dtype=np.uint8), ((0, ph-h), (0, pw-w), (0, 0)))
+                  for frame in (first, last)]
+    else:
+        frames = [np.ascontiguousarray(frame, dtype=np.uint8) for frame in (first, last)]
     graph = av.filter.Graph()
     source = graph.add('buffer', f'video_size={pw}x{ph}:pix_fmt=rgb24:time_base=1/1:frame_rate=1/1:pixel_aspect=1/1')
     graph.link_nodes(
@@ -134,7 +138,7 @@ def interpolate_pair(first: np.ndarray, last: np.ndarray, intervals: int) -> lis
         graph.add('minterpolate',
                   f'fps={intervals}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:'
                   'me=umh:mb_size=8:search_param=32:vsbmc=1:scd=none'),
-        graph.add('trim', f'start_frame={intervals+1}:end_frame={2*intervals}'),
+        graph.add('trim', f'start_frame=1:end_frame={intervals}'),
         graph.add('format', 'pix_fmts=rgb24'),
         graph.add('buffersink'),
     )
@@ -147,10 +151,11 @@ def interpolate_pair(first: np.ndarray, last: np.ndarray, intervals: int) -> lis
                 frame = graph.pull()
             except (av.error.BlockingIOError, av.error.EOFError):
                 break
-            generated.append(frame.to_ndarray(format='rgb24')[:h, :w].copy())
+            arr = frame.to_ndarray(format='rgb24')
+            generated.append(arr[:h, :w].copy() if need_pad else arr)
 
     try:
-        for index, pixels in enumerate((frames[0], frames[0], frames[1], frames[1])):
+        for index, pixels in enumerate((frames[0], frames[1], frames[1])):
             frame = av.VideoFrame.from_ndarray(pixels, format='rgb24')
             frame.pts = index
             frame.time_base = Fraction(1, 1)
@@ -171,11 +176,23 @@ def interpolate_timeline(
 ) -> list[np.ndarray]:
     if len(frames) != len(timeline.sources):
         raise ValueError("Frame count does not match the timestamp timeline.")
+    gaps = timeline.gaps
+    if len(gaps) <= 1 or on_progress is not None:
+        result = [frames[0]]
+        for i, gap in enumerate(gaps):
+            if on_progress:
+                on_progress(i, len(gaps), f"Interpolating {timeline.sources[i].rounded:%H:%M:%S} → "
+                            f"{timeline.sources[i+1].rounded:%H:%M:%S} UTC")
+            result.extend(interpolate_pair(frames[i], frames[i+1], gap))
+            result.append(frames[i+1])
+        return result
+    workers = min(len(gaps), max(1, os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(interpolate_pair, frames[i], frames[i+1], gap)
+                for i, gap in enumerate(gaps)]
+        segments = [fut.result() for fut in futs]
     result = [frames[0]]
-    for i, gap in enumerate(timeline.gaps):
-        if on_progress:
-            on_progress(i, len(timeline.gaps), f"Interpolating {timeline.sources[i].rounded:%H:%M:%S} → "
-                        f"{timeline.sources[i+1].rounded:%H:%M:%S} UTC")
-        result.extend(interpolate_pair(frames[i], frames[i+1], gap))
+    for i, seg in enumerate(segments):
+        result.extend(seg)
         result.append(frames[i+1])
     return result

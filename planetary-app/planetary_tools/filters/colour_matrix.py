@@ -110,11 +110,25 @@ def matrix_from_params(params: dict) -> np.ndarray:
     return mat
 
 
+_IDENTITY_ARRAY = np.array(IDENTITY_MATRIX, dtype=np.float64)
+_MATRIX_BLOCK_PIXELS = 65536
+
+
 def apply_colour_matrix(data: np.ndarray, matrix: np.ndarray) -> np.ndarray:
     """Apply [R′, G′, B′] = M × [R, G, B] to linear RGB."""
     rgb = np.asarray(data, dtype=np.float32)
     if rgb.ndim == 2:
         rgb = np.stack([rgb, rgb, rgb], axis=-1)
+    mat = np.asarray(matrix, dtype=np.float64)
+    if np.array_equal(mat, _IDENTITY_ARRAY):
+        return rgb.copy()
     flat = rgb.reshape(-1, 3)
-    out = flat @ np.asarray(matrix, dtype=np.float64).T
-    return out.reshape(rgb.shape).astype(np.float32)
+    n = flat.shape[0]
+    mt = mat.T
+    if n <= _MATRIX_BLOCK_PIXELS:
+        return (flat @ mt).reshape(rgb.shape).astype(np.float32)
+    out = np.empty(rgb.shape, dtype=np.float32)
+    flat_out = out.reshape(-1, 3)
+    for i in range(0, n, _MATRIX_BLOCK_PIXELS):
+        flat_out[i : i + _MATRIX_BLOCK_PIXELS] = np.asarray(flat[i : i + _MATRIX_BLOCK_PIXELS], dtype=np.float64) @ mt
+    return out

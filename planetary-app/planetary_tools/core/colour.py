@@ -18,18 +18,35 @@ def _transfer_block(v: np.ndarray, *, encode: bool, clamp: bool) -> np.ndarray:
     else:
         sign = np.sign(v)
         v = np.abs(v)
+    thresh = _SRGB_BREAK if encode else 0.04045
+    bright = ~(v <= thresh)
+    n_bright = int(np.count_nonzero(bright))
     if encode:
-        converted = np.where(
-            v <= _SRGB_BREAK,
-            v * 12.92,
-            1.055 * np.power(v, 1.0 / 2.4) - 0.055,
-        )
+        if n_bright == 0:
+            converted = v * 12.92
+        elif n_bright * 3 < v.size * 2:
+            converted = v * 12.92
+            vb = v[bright]
+            converted[bright] = 1.055 * np.power(vb, 1.0 / 2.4) - 0.055
+        else:
+            converted = np.where(
+                v <= _SRGB_BREAK,
+                v * 12.92,
+                1.055 * np.power(v, 1.0 / 2.4) - 0.055,
+            )
     else:
-        converted = np.where(
-            v <= 0.04045,
-            v / 12.92,
-            np.power((v + 0.055) / 1.055, 2.4),
-        )
+        if n_bright == 0:
+            converted = v / 12.92
+        elif n_bright * 3 < v.size * 2:
+            converted = v / 12.92
+            vb = v[bright]
+            converted[bright] = np.power((vb + 0.055) / 1.055, 2.4)
+        else:
+            converted = np.where(
+                v <= 0.04045,
+                v / 12.92,
+                np.power((v + 0.055) / 1.055, 2.4),
+            )
     return converted if clamp else sign * converted
 
 
@@ -111,29 +128,149 @@ _LMS_TO_RGB = np.array(
 )
 
 
+_SRGB_U8_TABLES: tuple[np.ndarray, np.ndarray] | None = None
+
+
+def _srgb_u8_tables() -> tuple[np.ndarray, np.ndarray]:
+    global _SRGB_U8_TABLES
+    if _SRGB_U8_TABLES is None:
+        idx = np.arange(0x3F81, dtype=np.uint32)
+        u_lo = (idx << 16).view(np.float32)
+        u_hi = ((idx << 16) | np.uint32(0xFFFF)).view(np.float32)
+        b_lo = (linear_to_srgb(u_lo, clamp=True) * 255.0 + 0.5).astype(np.uint8)
+        b_hi = (linear_to_srgb(u_hi, clamp=True) * 255.0 + 0.5).astype(np.uint8)
+        lut = np.zeros(65536, dtype=np.uint8)
+        lut[:0x3F81] = b_lo
+        lut[0x3F80:0x8000] = 255
+        straddle = np.zeros(65536, dtype=bool)
+        straddle[:0x3F81] = b_lo != b_hi
+        straddle[0x7F80:0x8000] = True
+        straddle[0xFF80:0x10000] = True
+        _SRGB_U8_TABLES = (lut, straddle)
+    return _SRGB_U8_TABLES
+
+
+def linear_to_srgb_uint8(value: np.ndarray) -> np.ndarray:
+    source = np.asarray(value)
+    if source.dtype != np.float32 or source.size < 4096:
+        return (linear_to_srgb(source, clamp=True) * 255.0 + 0.5).astype(np.uint8)
+    lut, straddle = _srgb_u8_tables()
+    out = np.empty(source.shape, dtype=np.uint8)
+    if source.flags.c_contiguous:
+        flat_in = source.reshape(-1)
+        flat_out = out.reshape(-1)
+        for i in range(0, flat_in.size, _TRANSFER_BLOCK_SIZE):
+            blk = flat_in[i : i + _TRANSFER_BLOCK_SIZE]
+            u16 = blk.view(np.uint32) >> 16
+            ob = lut[u16]
+            fix = np.flatnonzero(straddle[u16])
+            if fix.size:
+                ob[fix] = (linear_to_srgb(blk[fix], clamp=True) * 255.0 + 0.5).astype(np.uint8)
+            flat_out[i : i + _TRANSFER_BLOCK_SIZE] = ob
+        return out
+    with np.nditer(
+        [source, out], flags=['external_loop', 'buffered', 'refs_ok'],
+        op_flags=[['readonly'], ['writeonly']],
+        op_dtypes=[np.float32, np.uint8], casting='unsafe',
+        buffersize=_TRANSFER_BLOCK_SIZE,
+    ) as blocks:
+        for blk, dst in blocks:
+            u16 = blk.view(np.uint32) >> 16
+            ob = lut[u16]
+            fix = np.flatnonzero(straddle[u16])
+            if fix.size:
+                ob[fix] = (linear_to_srgb(blk[fix], clamp=True) * 255.0 + 0.5).astype(np.uint8)
+            dst[...] = ob
+    return out
+
+
+_OKLAB_BLOCK_PIXELS = 65536
+
+
+def _rgb_to_oklab_block(blk64: np.ndarray) -> np.ndarray:
+    lms = blk64 @ _RGB_TO_LMS.T
+    np.maximum(lms, 0.0, out=lms)
+    np.cbrt(lms, out=lms)
+    return lms @ _LMS_TO_OKLAB.T
+
+
+def _oklab_to_rgb_block(blk64: np.ndarray, *, clamp: bool) -> np.ndarray:
+    lms = blk64 @ _OKLAB_TO_LMS.T
+    np.maximum(lms, 0.0, out=lms)
+    np.power(lms, 3.0, out=lms)
+    rgb = lms @ _LMS_TO_RGB.T
+    if clamp:
+        np.clip(rgb, 0.0, 1.0, out=rgb)
+    return rgb
+
+
 def rgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
     """Linear RGB (H, W, 3) -> OKLab (H, W, 3)."""
-    flat = np.asarray(rgb, dtype=np.float64).reshape(-1, 3)
-    lms = flat @ _RGB_TO_LMS.T
-    lms_cbrt = np.cbrt(np.maximum(lms, 0.0))
-    lab = lms_cbrt @ _LMS_TO_OKLAB.T
-    return lab.reshape(rgb.shape).astype(np.float32)
+    arr = np.asarray(rgb)
+    n = arr.size // 3
+    if n <= _OKLAB_BLOCK_PIXELS:
+        return _rgb_to_oklab_block(np.asarray(arr, dtype=np.float64).reshape(-1, 3)).reshape(arr.shape).astype(np.float32)
+    out = np.empty(arr.shape, dtype=np.float32)
+    flat_in = arr.reshape(-1, 3)
+    flat_out = out.reshape(-1, 3)
+    for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+        blk = np.asarray(flat_in[i : i + _OKLAB_BLOCK_PIXELS], dtype=np.float64)
+        flat_out[i : i + _OKLAB_BLOCK_PIXELS] = _rgb_to_oklab_block(blk)
+    return out
 
 
 def oklab_to_rgb(lab: np.ndarray, *, clamp: bool = True) -> np.ndarray:
     """OKLab (H, W, 3) -> linear RGB (H, W, 3); optionally clamped to [0, 1]."""
-    flat = np.asarray(lab, dtype=np.float64).reshape(-1, 3)
-    lms_ = flat @ _OKLAB_TO_LMS.T
-    lms = np.power(np.maximum(lms_, 0.0), 3.0)
-    rgb = lms @ _LMS_TO_RGB.T
-    if clamp:
-        rgb = np.clip(rgb, 0.0, 1.0)
-    return rgb.reshape(lab.shape).astype(np.float32)
+    arr = np.asarray(lab)
+    n = arr.size // 3
+    if n <= _OKLAB_BLOCK_PIXELS:
+        return _oklab_to_rgb_block(np.asarray(arr, dtype=np.float64).reshape(-1, 3), clamp=clamp).reshape(arr.shape).astype(np.float32)
+    out = np.empty(arr.shape, dtype=np.float32)
+    flat_in = arr.reshape(-1, 3)
+    flat_out = out.reshape(-1, 3)
+    for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+        blk = np.asarray(flat_in[i : i + _OKLAB_BLOCK_PIXELS], dtype=np.float64)
+        flat_out[i : i + _OKLAB_BLOCK_PIXELS] = _oklab_to_rgb_block(blk, clamp=clamp)
+    return out
+
+
+_LMS_TO_OKLAB_L = np.ascontiguousarray(_LMS_TO_OKLAB[:1].T)
 
 
 def rgb_to_oklab_L(rgb: np.ndarray) -> np.ndarray:
     """Return OKLab L channel only."""
-    return rgb_to_oklab(rgb)[..., 0]
+    arr = np.asarray(rgb)
+    h, w = arr.shape[:2]
+    n = h * w
+    out = np.empty(n, dtype=np.float32)
+    flat = arr[..., :3].reshape(-1, 3)
+    m1 = _RGB_TO_LMS.T
+    for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+        blk = np.asarray(flat[i : i + _OKLAB_BLOCK_PIXELS], dtype=np.float64)
+        lms = blk @ m1
+        np.maximum(lms, 0.0, out=lms)
+        np.cbrt(lms, out=lms)
+        out[i : i + _OKLAB_BLOCK_PIXELS] = (lms @ _LMS_TO_OKLAB_L)[:, 0]
+    return out.reshape(h, w)
+
+
+def max_oklab_L(rgb: np.ndarray) -> float:
+    arr = np.asarray(rgb)
+    n = arr.shape[0] * arr.shape[1]
+    if n == 0:
+        return 0.0
+    flat = arr[..., :3].reshape(-1, 3)
+    m1 = _RGB_TO_LMS.T
+    best = -np.inf
+    for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+        blk = np.asarray(flat[i : i + _OKLAB_BLOCK_PIXELS], dtype=np.float64)
+        lms = blk @ m1
+        np.maximum(lms, 0.0, out=lms)
+        np.cbrt(lms, out=lms)
+        v = float(np.max((lms @ _LMS_TO_OKLAB_L)[:, 0].astype(np.float32)))
+        if v > best:
+            best = v
+    return best
 
 
 def scale_rgb_by_oklab_L(
@@ -155,29 +292,56 @@ def scale_rgb_by_oklab_L(
     With ``clamp=False``, omit the highlight limit and retain peaks above 1.
     """
     rgb = np.asarray(rgb, dtype=np.float32)
-    V = np.max(rgb, axis=-1)
-    L_arr = np.asarray(L, dtype=np.float64)
-    L_tgt = np.asarray(L_new, dtype=np.float64)
     peak = float(peak)
     if peak <= 0.0:
         return np.zeros_like(rgb)
+    h, w = rgb.shape[:2]
+    n = h * w
+    flat_rgb = rgb.reshape(n, -1)
+    flat_L = np.asarray(L).reshape(n)
+    flat_Ln = np.asarray(L_new).reshape(n)
+    f_all = np.empty(n, dtype=np.float64)
+    out_max = -np.inf
     with np.errstate(divide="ignore", invalid="ignore"):
-        f_desired = np.where(L_arr > 1e-7, L_tgt / L_arr, 0.0)
-        f_max = np.where(V > 1e-7, 1.0 / V, f_desired)
-    f = np.minimum(f_desired, f_max) if clamp else f_desired
-    out_max = float(np.max(V * f))
+        for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+            j = min(i + _OKLAB_BLOCK_PIXELS, n)
+            v = np.max(flat_rgb[i:j], axis=-1)
+            l_blk = np.asarray(flat_L[i:j], dtype=np.float64)
+            ln_blk = np.asarray(flat_Ln[i:j], dtype=np.float64)
+            f_des = np.where(l_blk > 1e-7, ln_blk / l_blk, 0.0)
+            if clamp:
+                f_max = np.where(v > 1e-7, 1.0 / v, f_des)
+                f_blk = np.minimum(f_des, f_max)
+            else:
+                f_blk = f_des
+            f_all[i:j] = f_blk
+            bm = float(np.max(v * f_blk))
+            if bm > out_max or np.isnan(bm):
+                out_max = bm
     if out_max < 1e-7:
         return np.array(rgb, copy=True)
-    f = f * (peak / out_max)
-    result = rgb * f[..., None].astype(np.float32)
-    return clamp01(result) if clamp else result
+    scale = peak / out_max
+    result = np.empty_like(rgb)
+    flat_res = result.reshape(n, -1)
+    for i in range(0, n, _OKLAB_BLOCK_PIXELS):
+        j = min(i + _OKLAB_BLOCK_PIXELS, n)
+        f_blk = (f_all[i:j] * scale).astype(np.float32)[:, None]
+        np.multiply(flat_rgb[i:j], f_blk, out=flat_res[i:j])
+        if clamp:
+            np.clip(flat_res[i:j], 0.0, 1.0, out=flat_res[i:j])
+    return result
 
 
 def linear_luminance(rgb: np.ndarray) -> np.ndarray:
     """BT.709 luminance from linear RGB."""
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    return (0.212671 * r + 0.715160 * g + 0.072169 * b).astype(np.float32)
+    out = np.multiply(r, 0.212671)
+    tmp = np.multiply(g, 0.715160)
+    out += tmp
+    np.multiply(b, 0.072169, out=tmp)
+    out += tmp
+    return out.astype(np.float32, copy=False)
 
 
 def clamp01(arr: np.ndarray) -> np.ndarray:
-    return np.clip(arr, 0.0, 1.0).astype(np.float32)
+    return np.clip(arr, 0.0, 1.0).astype(np.float32, copy=False)
