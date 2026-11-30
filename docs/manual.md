@@ -2,7 +2,7 @@
 
 [Project overview and downloads](../README.md) · [PDF edition](../Planetary-Tools-Manual.pdf) · [Development guide](development.md)
 
-Revised **29 November 2026**. Covers application build **c049a68**, labelled **1.5.4**. Screenshots show the Linux Qt interface; window appearance can differ on other operating systems. Screenshots of changed controls have been refreshed; unchanged tools retain their earlier illustrations.
+Revised **30 November 2026**. Covers application build **1bfeee6**, labelled **1.6.0**. Screenshots show the Linux Qt interface; window appearance can differ on other operating systems. Screenshots of changed controls have been refreshed; unchanged tools retain their earlier illustrations.
 
 ## Contents
 
@@ -155,6 +155,8 @@ Most filter docks share preview, input/output readouts and preset controls. Trea
 2. In the Enhance tools (except Merge Wavelet Detail), enable Show difference to replace the canvas view with the preview minus the original. It is available only while Preview on canvas is enabled.
 3. Choose Default to start from the built-in settings, Last to recall the last accepted settings, or a named preset. Save stores the settings as a reusable preset and asks before replacing one with the same name. Delete also asks first. Reserved presets cannot be replaced or deleted.
 4. Click OK to apply the current settings. Cancel discards the tool session. Turning preview off does not disable the operation when you click OK.
+
+<a id="sliders-and-number-boxes"></a>
 
 ### Sliders and number boxes
 
@@ -1088,7 +1090,7 @@ Input/output directories and output-depth preferences persist; the output folder
 
 Use view controls to inspect pixels and Help to identify the running version or check for a newer published release.
 
-<img src="images/about.png" alt="About Planetary Tools showing version 1.5.4" width="400">
+<img src="images/about.png" alt="About Planetary Tools showing version 1.6.0" width="400">
 
 <img src="images/updates.png" alt="Update check displaying a network connection error" width="550">
 
@@ -1108,7 +1110,22 @@ Use view controls to inspect pixels and Help to identify the running version or 
 
 ### Manual build identification
 
-This manual covers application build c049a68, labelled 1.5.4. Changes since the 1.5.3 manual include:
+This manual covers application build 1bfeee6, labelled 1.6.0. Changes since the 1.5.4 manual include:
+
+- Most number boxes in the tools and batch step settings have a slider. The mouse wheel no longer changes a slider, a number box you have not clicked in, or a drop-down list in a docked tool panel. The Curves Input and Output boxes are unchanged. See [Sliders and number boxes](#sliders-and-number-boxes).
+- Align RGB shows how far red and blue are moved and rotated, with any match warnings, and is included in workflows and batches.
+- Scale Image offers Linear, Cubic and Lanczos interpolation, with advice on which to use.
+- Adaptive Deconvolution is limited to 100. Presets and batch steps saved with a larger amount are applied at 100.
+- A batch can be cancelled. While a batch, or Derotate/Align's Estimate or Run, is working, its settings are locked.
+- You can zoom and pan the image while Caption or Rotate Image is open.
+- The FFT Denoise graph runs to 200%, so the feather end can be dragged further.
+- The histogram's colours are easier to tell apart, and Align RGB and Extract Component show output levels.
+- Levels keeps Input minimum below Input maximum, and a typed limit takes effect once it is entered.
+- Remove or the Delete key takes the selected rows out of file lists. Saving over or deleting a preset asks first.
+- The main window lays out correctly again after a panel is dragged out, and on Wayland the pointer no longer keeps the wrong shape afterwards.
+- Many tools, previews, alignment, animation and batch Auto are optimised for speed.
+
+1.5.4 added, since the 1.5.3 manual:
 
 - Wavelet Sharpen Auto meets Target noise and Target contrast together, raising Fine again when a coarser slider takes over part of the sharpening, and searches in fewer trials; an image already noisier than Target noise is left unsharpened. See [How Auto chooses amounts](#how-auto-chooses-amounts).
 - Adaptive Deconvolution Auto finds the same amount in fewer trials.
@@ -1201,7 +1218,7 @@ Check crop bounds, Moon Enhance margin, sensitivity and Max moons, and tone/clam
 
 ### Source and revision
 
-Revised 29 November 2026 for application build c049a68. The author's camera-preset and sharpening guidance is retained; examples are starting points to adjust for each capture.
+Revised 30 November 2026 for application build 1bfeee6. The author's camera-preset and sharpening guidance is retained; examples are starting points to adjust for each capture.
 
 [Back to contents](#contents)
 
