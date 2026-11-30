@@ -80,6 +80,12 @@ class ValueSliderTests(unittest.TestCase):
         slider.wheelEvent(wheel)
         self.assertFalse(wheel.isAccepted())
         self.assertEqual(spin.value(), 3)
+        spin_wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, 120),
+                                 Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                 Qt.ScrollPhase.NoScrollPhase, False)
+        spin.wheelEvent(spin_wheel)
+        self.assertFalse(spin_wheel.isAccepted())
+        self.assertEqual(spin.value(), 3)
 
     def test_tools_and_batch_steps_have_sliders(self):
         for panel in (dialogs.WaveletSharpenDialog(False), dialogs.LevelsDialog(), dialogs.ColourMatrixDialog(),

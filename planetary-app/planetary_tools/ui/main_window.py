@@ -99,6 +99,7 @@ from planetary_tools.ui.crop_dialog import CropImageDialog
 from planetary_tools.ui.rotate_dialog import RotateImageDialog
 from planetary_tools.ui.scale_dialog import ScaleImageDialog
 from planetary_tools.ui.update_dialog import UpdateCheckDialog, check_at_startup, set_check_at_startup
+from planetary_tools.ui.value_slider import guard_combo_wheels
 from planetary_tools.ui.recent_files import (
     add_recent,
     last_open_directory,
@@ -1346,6 +1347,7 @@ class MainWindow(QMainWindow):
             # Setting up measures the image and runs the first preview.
             with busy_cursor():
                 self._clear_filter_panel()
+                guard_combo_wheels(dlg)
                 self._filter_host_layout.addWidget(dlg)
                 self._filter_dock.setWindowTitle(label)
                 # Size the dock to this dialog's rendered content so nothing is

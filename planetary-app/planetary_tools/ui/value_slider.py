@@ -1,16 +1,45 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtGui import QWheelEvent
-from PyQt6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QSlider, QSpinBox
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QSlider,
+    QSpinBox,
+    QWidget,
+)
 
 _POSITIONS = 1000
+
+
+class _UnfocusedWheelGuard(QObject):
+    """Ignore wheel events on unfocused combo boxes so parent scroll areas scroll."""
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, QWidget) and not obj.hasFocus():
+            event.ignore()
+            return True
+        return False
+
+
+def guard_combo_wheels(root: QWidget) -> None:
+    guard = _UnfocusedWheelGuard(root)
+    for combo in root.findChildren(QComboBox):
+        combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        combo.installEventFilter(guard)
 
 
 class _SliderSpin:
     """Keeps the paired slider in step even when the spin box's signals are blocked."""
 
     value_slider: ValueSlider | None = None
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _sync_slider(self) -> None:
         if self.value_slider is not None:
@@ -27,6 +56,12 @@ class _SliderSpin:
     def setMaximum(self, value) -> None:
         super().setMaximum(value)
         self._sync_slider()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
