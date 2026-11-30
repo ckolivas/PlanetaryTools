@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QEventLoop, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -106,6 +106,21 @@ class RotateImageDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def exec(self) -> int:
+        # Non-modal so the user can zoom and pan the main canvas during preview.
+        self.setWindowModality(Qt.WindowModality.NonModal)
+        self.setModal(False)
+        loop = QEventLoop(self)
+        self.finished.connect(loop.quit)
+        try:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            loop.exec()
+        finally:
+            self.finished.disconnect(loop.quit)
+        return self.result()
 
     def angle_deg(self) -> float:
         return float(self._angle.value())

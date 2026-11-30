@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QSettings, Qt, pyqtSignal
+from PyQt6.QtCore import QEventLoop, QPointF, QSettings, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, QPixmap, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox,
@@ -200,6 +200,21 @@ class CaptionDialog(QDialog):
             signal.connect(self._mark_preset_edited)
         self.resize(420, self.sizeHint().height())
         self._update_overlay()
+
+    def exec(self) -> int:
+        # Non-modal so the user can zoom and pan the main canvas during preview.
+        self.setWindowModality(Qt.WindowModality.NonModal)
+        self.setModal(False)
+        loop = QEventLoop(self)
+        self.finished.connect(loop.quit)
+        try:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            loop.exec()
+        finally:
+            self.finished.disconnect(loop.quit)
+        return self.result()
 
     # --- presets ---------------------------------------------------------
 

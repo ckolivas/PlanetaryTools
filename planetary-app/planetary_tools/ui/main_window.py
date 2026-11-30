@@ -372,6 +372,7 @@ class MainWindow(QMainWindow):
         # (original array, its sRGB) for Show difference, reused across previews.
         self._difference_base: tuple[np.ndarray, np.ndarray] | None = None
         self._filter_dialog_open = False
+        self._active_tool_dlg: QDialog | None = None
         self._undo = UndoManager(on_change=self._update_undo_actions)
         self._preview = PreviewController(parent=self)
         self._preview_busy = BusyState()
@@ -1264,6 +1265,9 @@ class MainWindow(QMainWindow):
     def _on_filter_dock_closed(self) -> None:
         # Floating and redocking can temporarily hide the dock; only an
         # explicit close should cancel the active operation.
+        if self._active_tool_dlg is not None:
+            self._active_tool_dlg.reject()
+            return
         if (
             self._filter_dialog_open
             and self._filter_loop is not None
@@ -1278,10 +1282,11 @@ class MainWindow(QMainWindow):
         Returns True if the open dialog was closed (applied or cancelled)
         and the new one should be opened, False to keep the current dialog.
         """
+        tool_dlg = self._active_tool_dlg
         active = self._active_filter_dlg
-        if active is None or self._filter_loop is None:
+        if tool_dlg is None and (active is None or self._filter_loop is None):
             return False
-        current = self._filter_dock.windowTitle()
+        current = tool_dlg.windowTitle() if tool_dlg is not None else self._filter_dock.windowTitle()
         box = QMessageBox(self)
         box.setWindowTitle("Filter in progress")
         box.setText(f"{current} is still open.")
@@ -1297,10 +1302,10 @@ class MainWindow(QMainWindow):
         box.exec()
         clicked = box.clickedButton()
         if clicked is apply_btn:
-            active._accept()
+            (tool_dlg.accept if tool_dlg is not None else active._accept)()
             return True
         if clicked is cancel_filter_btn:
-            active._reject()
+            (tool_dlg.reject if tool_dlg is not None else active._reject)()
             return True
         return False
 
@@ -2055,6 +2060,7 @@ class MainWindow(QMainWindow):
             self._preview.schedule_update()
 
         self._filter_dialog_open = True
+        self._active_tool_dlg = dlg
         self._preview.start(self._document.data, self._document.is_grayscale)
         dlg.params_changed.connect(update_caption)
         dlg.preview_toggled.connect(self._preview.set_preview_enabled)
@@ -2076,6 +2082,7 @@ class MainWindow(QMainWindow):
                 self._preview.finish(apply=False)
             if result is None:
                 self._canvas.refresh()
+            self._active_tool_dlg = None
             self._filter_dialog_open = False
             dlg.deleteLater()
         if result is not None:
@@ -2107,6 +2114,7 @@ class MainWindow(QMainWindow):
             self._preview.schedule_update()
 
         self._filter_dialog_open = True
+        self._active_tool_dlg = dlg
         self._preview.start(self._document.data, self._document.is_grayscale)
         dlg.params_changed.connect(update_rotation)
         dlg.preview_toggled.connect(self._preview.set_preview_enabled)
@@ -2130,6 +2138,7 @@ class MainWindow(QMainWindow):
                 self._preview.finish(apply=False)
             if result is None:
                 self._canvas.refresh()
+            self._active_tool_dlg = None
             self._filter_dialog_open = False
             dlg.deleteLater()
         if result is None:
