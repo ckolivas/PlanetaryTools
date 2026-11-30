@@ -104,7 +104,7 @@ class ValueSliderTests(unittest.TestCase):
         with patch.object(QDialog, 'exec', check):
             for filter_id in ('wavelet_sharpen', 'fft_denoise', 'wavelet_denoise', 'adaptive_deconv',
                               'wiener_deconv', 'deglow', 'moon_enhance', 'stretch_contrast', 'colour_matrix',
-                              'saturation_vibrance', 'levels', 'scale_image', 'rotate_image', 'crop_image'):
+                              'saturation_vibrance', 'levels', 'align_rgb', 'scale_image', 'rotate_image', 'crop_image'):
                 checked.clear()
                 dialogs.edit_filter_params(filter_id, dict(FILTERS[filter_id].default_params), False)
                 with self.subTest(step=filter_id):

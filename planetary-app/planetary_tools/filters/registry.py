@@ -20,6 +20,7 @@ from planetary_tools.core.noise import (
     is_chromatic,
 )
 from planetary_tools.filters.adaptive_deconv import MAX_AMOUNT, adaptive_deconvolution
+from planetary_tools.filters.align_rgb import DEFAULT_ALIGN_RGB_PARAMS, align_rgb
 from planetary_tools.filters.colour_matrix import (
     IDENTITY_MATRIX,
     apply_colour_matrix,
@@ -221,6 +222,15 @@ class OpticalCorrectionDef(FilterDef):
             key: type(default)(params.get(key, default))
             for key, default in DEFAULT_OPTICAL_CORRECTION_PARAMS.items() if key != "psf"
         })
+
+
+@dataclass
+class AlignRgbDef(FilterDef):
+    def apply(self, data: np.ndarray, is_grayscale: bool, params: dict[str, Any]) -> np.ndarray:
+        return align_rgb(data, is_grayscale, **{
+            key: type(default)(params.get(key, default))
+            for key, default in DEFAULT_ALIGN_RGB_PARAMS.items()
+        })[0]
 
 
 @dataclass
@@ -483,6 +493,12 @@ FILTERS: dict[str, FilterDef] = {
         id="optical_correction",
         label="Correct Optical Aberrations",
         default_params=_with_defaults(DEFAULT_OPTICAL_CORRECTION_PARAMS),
+    ),
+    "align_rgb": AlignRgbDef(
+        id="align_rgb",
+        label="Align RGB",
+        requires_rgb=True,
+        default_params=dict(DEFAULT_ALIGN_RGB_PARAMS),
     ),
     "stretch_contrast": StretchContrastDef(
         id="stretch_contrast",

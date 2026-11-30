@@ -1,5 +1,7 @@
 """RGB alignment dock settings, immutable previews and edit lifecycle."""
 import os
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -8,9 +10,12 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import numpy as np
 from PyQt6.QtCore import QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QDoubleSpinBox
 from scipy.ndimage import rotate, shift
 
+from planetary_tools.batch.pipeline import (
+    BatchWorkflow, apply_pipeline, load_workflow, save_workflow, steps_from_operations,
+)
 from planetary_tools.core.align import align_channel
 from planetary_tools.core.brightness import measure_brightness
 from planetary_tools.core.document import ImageDocument
@@ -18,7 +23,7 @@ from planetary_tools.core.field_derotate import (
     RigidMatch, apply_rigid, estimate_rigid, mask_alignment_background,
 )
 from planetary_tools.ui.align_rgb_dialog import AlignRgbDialog
-from planetary_tools.ui.dialogs import ExtractComponentDialog
+from planetary_tools.ui.dialogs import ExtractComponentDialog, edit_filter_params
 from planetary_tools.ui.main_window import MainWindow
 from test_alignment import planet
 
@@ -27,6 +32,14 @@ class AlignRgbDialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.presets = Path(folder.name)
+        presets = patch('planetary_tools.core.presets.PRESET_DIR', self.presets)
+        presets.start()
+        self.addCleanup(presets.stop)
 
     def test_defaults_control_dependencies_and_preview_snapshot(self):
         panel = AlignRgbDialog()
@@ -50,7 +63,7 @@ class AlignRgbDialogTests(unittest.TestCase):
         data = np.random.default_rng(25).random((10, 12, 3), dtype=np.float32)
         for func, expected in ((default, (.25, True, 45)), (changed, (.5, True, 3)),
                                (disabled, (None, False, 3))):
-            with patch('planetary_tools.ui.align_rgb_dialog.align_channel_with_match',
+            with patch('planetary_tools.filters.align_rgb.align_channel_with_match',
                        side_effect=lambda ref, target, **kwargs: (target.copy(), RigidMatch(0, 0, 0, 1))) as align:
                 np.testing.assert_array_equal(func(data, False), data)
                 self.assertEqual(align.call_count, 2)
@@ -157,6 +170,53 @@ class AlignRgbDialogTests(unittest.TestCase):
                          ['Red — dx +1.23 px, dy -2.50 px, +0.00°\nRed: weak match',
                           'Blue — dx +0.00 px, dy +0.00 px, +45.00°\nBlue: hit search limit'])
 
+    def test_workflow_step_keeps_settings_and_measures_each_image(self):
+        green = planet()
+
+        def image(red, blue):
+            return np.stack([shift(green, red), green, shift(green, blue)], axis=-1).astype(np.float32)
+        first, second = image((2.2, -3.1), (-1.7, 2.3)), image((-4.4, 1.6), (3.3, -2.8))
+        params = {'mask': True, 'mask_percent': 30., 'derotate': False, 'max_angle': 5.}
+        window = MainWindow()
+        self.addCleanup(window.close)
+        self.addCleanup(lambda: setattr(window._document, 'modified', False))
+        window._set_document(ImageDocument(first.copy()))
+
+        def accept():
+            panel = window._active_filter_dlg
+            panel.set_params(params)
+            panel.params_changed.emit()
+            panel._accept()
+        QTimer.singleShot(0, accept)
+        window._run_align_rgb()
+        steps, skipped = steps_from_operations(window._undo.stack.applied_operations())
+        self.assertEqual(([(s.filter_id, s.params) for s in steps], skipped),
+                         ([('align_rgb', params)], []))
+        path = self.presets / 'saved.ptbatch'
+        save_workflow(path, BatchWorkflow(steps=steps))
+        loaded, warnings = load_workflow(path)
+        self.assertEqual(([(s.filter_id, s.params) for s in loaded.steps], warnings),
+                         ([('align_rgb', params)], []))
+        np.testing.assert_array_equal(
+            apply_pipeline(first.copy(), False, loaded.steps), window._document.data)
+        aligned = apply_pipeline(second.copy(), False, loaded.steps)
+        for channel in (0, 2):
+            match = estimate_rigid(green, aligned[..., channel], rotate=False)
+            np.testing.assert_allclose((match.dy, match.dx), 0, atol=.1)
+        with self.assertRaisesRegex(ValueError, 'Align RGB requires an RGB image'):
+            apply_pipeline(green, True, loaded.steps)
+
+        def edit(dlg):
+            spins = dlg.findChildren(QDoubleSpinBox)
+            self.assertEqual([s.isEnabled() for s in spins], [True, False])
+            spins[0].setValue(40)
+            next(b for b in dlg.findChildren(QCheckBox) if b.text() == 'Derotate').setChecked(True)
+            self.assertTrue(spins[1].isEnabled())
+            return QDialog.DialogCode.Accepted
+        with patch.object(QDialog, 'exec', edit):
+            edited, _ = edit_filter_params('align_rgb', params, False)
+        self.assertEqual(edited, {**params, 'mask_percent': 40., 'derotate': True})
+
     def test_extract_component_measures_its_own_output(self):
         data = np.zeros((20, 30, 3), dtype=np.float32)
         data[5:10, 5:10] = (.2, .4, .6)
@@ -177,7 +237,7 @@ class AlignRgbDialogTests(unittest.TestCase):
             window._active_filter_dlg.preview.setChecked(False)
             window._active_filter_dlg._accept()
         try:
-            with patch('planetary_tools.ui.align_rgb_dialog.align_channel_with_match',
+            with patch('planetary_tools.filters.align_rgb.align_channel_with_match',
                        side_effect=ValueError('Alignment failed')), \
                  patch('PyQt6.QtWidgets.QMessageBox.critical') as error:
                 QTimer.singleShot(0, accept)

@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QApplication, QDialog
 from planetary_tools.core.document import ImageDocument
 from planetary_tools.filters.registry import FILTERS, apply_filter, batch_filters
 from planetary_tools.ui import dialogs
+from planetary_tools.ui.align_rgb_dialog import AlignRgbDialog
 from planetary_tools.ui.batch_dialog import BatchDialog
 from planetary_tools.ui.crop_dialog import CropImageDialog
 from planetary_tools.ui.curves_dialog import CurvesDialog
@@ -31,6 +32,7 @@ FILTER_DIALOGS = {
     'deglow': dialogs.DeglowDialog,
     'moon_enhance': dialogs.MoonEnhanceDialog,
     'optical_correction': OpticalCorrectionDialog,
+    'align_rgb': AlignRgbDialog,
     'stretch_contrast': dialogs.StretchContrastDialog,
     'colour_matrix': dialogs.ColourMatrixDialog,
     'saturation_vibrance': dialogs.SaturationVibranceDialog,

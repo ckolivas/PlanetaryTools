@@ -36,6 +36,7 @@ from planetary_tools.core.presets import (
     save_presets,
 )
 from planetary_tools.filters.adaptive_deconv import MAX_AMOUNT as ADAPTIVE_MAX_AMOUNT
+from planetary_tools.filters.align_rgb import MAX_SEARCH_ANGLE, MIN_SEARCH_ANGLE
 from planetary_tools.filters.colour_matrix import IDENTITY_MATRIX
 from planetary_tools.filters.deglow import DEGLOW_CONTROLS
 from planetary_tools.filters.levels import (
@@ -3151,6 +3152,42 @@ def edit_filter_params(
         relative.toggled.connect(_sync_relative)
         widgets["_sync_relative"] = _sync_relative
         _sync_relative(relative.isChecked())
+    elif filter_id == "align_rgb":
+        mask = QCheckBox("Mask dim pixels")
+        mask.setToolTip("Ignore dim pixels while estimating alignment, without removing them.")
+        mask.setChecked(bool(params.get("mask", fdef.default_params["mask"])))
+        form.addRow(mask)
+        widgets["mask"] = mask
+        mask_percent = DoubleSpinBox()
+        mask_percent.setRange(0.0, 100.0)
+        mask_percent.setDecimals(1)
+        mask_percent.setSuffix(" %")
+        mask_percent.setValue(
+            float(params.get("mask_percent", fdef.default_params["mask_percent"])))
+        add_spin_row(form, "Brightness mask", mask_percent)
+        widgets["mask_percent"] = mask_percent
+        derotate = QCheckBox("Derotate")
+        derotate.setToolTip(
+            "Rotate red and blue to match green as well as shifting them.\n"
+            "Each image's channels are measured separately.")
+        derotate.setChecked(bool(params.get("derotate", fdef.default_params["derotate"])))
+        form.addRow(derotate)
+        widgets["derotate"] = derotate
+        max_angle = DoubleSpinBox()
+        max_angle.setRange(MIN_SEARCH_ANGLE, MAX_SEARCH_ANGLE)
+        max_angle.setSuffix(" °")
+        max_angle.setValue(float(params.get("max_angle", fdef.default_params["max_angle"])))
+        add_spin_row(form, "Max search angle", max_angle, power=2)
+        widgets["max_angle"] = max_angle
+
+        def _sync_align() -> None:
+            mask_percent.setEnabled(mask.isChecked())
+            max_angle.setEnabled(derotate.isChecked())
+
+        mask.toggled.connect(lambda _: _sync_align())
+        derotate.toggled.connect(lambda _: _sync_align())
+        _sync_align()
+        widgets["_sync_auto"] = _sync_align
     elif filter_id == "optical_correction":
         saved = params.get("psf")
         if isinstance(saved, dict):

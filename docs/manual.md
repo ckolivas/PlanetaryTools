@@ -602,6 +602,10 @@ Dim pixels are ignored when estimating alignment; they are not removed from the 
 
 Soft or uneven glow can bias registration. Adjust the mask and inspect the sharp structures that should coincide.
 
+### Workflows and batches
+
+Align RGB is included in Current workflow, in the workflow saved with an image and in Apply Workflow to Image, and can be added as a step in Batch Processing. A step keeps the mask, Derotate and Max search angle settings, not the calculated movement: each image's channels are measured and aligned separately. The step keeps its place in the order, so if channels are misaligned, put it before sharpening. Align RGB needs colour images; a batch reports greyscale ones as failed. Calculated movement and match warnings are shown only in the Align RGB panel, so check a few results after a batch.
+
 ### Choosing the tool
 
 Align RGB corrects channels within one image. RGB Compose builds a colour image from channel files; Derotate/Align registers separate frames.

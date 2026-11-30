@@ -1,6 +1,7 @@
 """RGB alignment shares Derotate/Align estimation and preserves image data."""
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +23,13 @@ class RgbAlignmentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        presets = patch('planetary_tools.core.presets.PRESET_DIR', Path(folder.name))
+        presets.start()
+        self.addCleanup(presets.stop)
 
     def test_exact_parity_with_align_menu_and_render_from_unmasked_source(self):
         reference = planet()
