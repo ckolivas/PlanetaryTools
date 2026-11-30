@@ -37,6 +37,23 @@ class BatchOutputTests(unittest.TestCase):
             [Path('/output/a/saturn_processed.png'), Path('/output/b/saturn_processed.png')],
         )
 
+    def test_cancelled_batch_stops_without_writing_remaining_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = [root/'a.tif', root/'b.tif', root/'c.tif']
+            for path in inputs:
+                save_image(ImageDocument(np.full((8, 8), .2, dtype=np.float32), is_grayscale=True),
+                           path, bit_depth=32)
+            seen = 0
+            def on_progress(_c, _t, _m):
+                nonlocal seen
+                seen += 1
+            result = run_batch(inputs, root/'out', [PipelineStep('curves')],
+                               on_progress=on_progress, cancelled=lambda: seen > 1)
+            self.assertTrue(result.cancelled)
+            self.assertEqual(result.processed, 1)
+            self.assertEqual(len(list((root/'out').glob('*.tif'))), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

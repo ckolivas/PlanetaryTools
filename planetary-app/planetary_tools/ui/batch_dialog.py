@@ -74,6 +74,10 @@ class _BatchWorker(QThread):
         self._bit_depth = bit_depth
         self._preserve_tree = preserve_tree
         self._input_root = input_root
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
 
     def run(self) -> None:
         try:
@@ -86,6 +90,7 @@ class _BatchWorker(QThread):
                 preserve_tree=self._preserve_tree,
                 input_root=self._input_root,
                 on_progress=lambda c, t, m: self.progress.emit(c, t, m),
+                cancelled=lambda: self._cancelled,
             )
             self.finished_ok.emit(result)
         except Exception as exc:
@@ -270,7 +275,11 @@ class BatchDialog(QDialog):
         )
         self._run_btn = QPushButton("Run batch")
         self._run_btn.clicked.connect(self._run_batch)
+        self._cancel_btn = QPushButton("Cancel")
+        self._cancel_btn.setVisible(False)
+        self._cancel_btn.clicked.connect(self._cancel_batch)
         self._buttons.addButton(self._run_btn, QDialogButtonBox.ButtonRole.ActionRole)
+        self._buttons.addButton(self._cancel_btn, QDialogButtonBox.ButtonRole.ActionRole)
         self._buttons.rejected.connect(self.reject)
         root.addWidget(self._buttons)
 
@@ -685,11 +694,20 @@ class BatchDialog(QDialog):
         self._worker.start()
 
     def _set_running(self, running: bool) -> None:
-        self._running_cursor.set(running)
+        self._running_cursor.set(False)
         self._in_group.setEnabled(not running)
         self._pipe_group.setEnabled(not running)
         self._out_group.setEnabled(not running)
         self._run_btn.setEnabled(not running)
+        self._cancel_btn.setVisible(running)
+        self._cancel_btn.setEnabled(running)
+
+    def _cancel_batch(self) -> None:
+        if not self._busy():
+            return
+        self._worker.cancel()
+        self._cancel_btn.setEnabled(False)
+        self._status.setText("Cancelling…")
 
     def _on_progress(self, current: int, total: int, message: str) -> None:
         self._progress.setMaximum(max(total, 1))
@@ -699,7 +717,10 @@ class BatchDialog(QDialog):
     def _on_finished(self, result: object) -> None:
         self._set_running(False)
         r = result  # type: BatchResult
-        msg = f"Processed {r.processed} image(s)."
+        if r.cancelled:
+            msg = f"Cancelled after {r.processed} image(s)."
+        else:
+            msg = f"Processed {r.processed} image(s)."
         if r.failed:
             msg += f" {len(r.failed)} failed."
         self._status.setText(msg)
@@ -707,7 +728,10 @@ class BatchDialog(QDialog):
             details = "\n".join(f"{p}: {e}" for p, e in r.failed[:10])
             if len(r.failed) > 10:
                 details += f"\n… and {len(r.failed) - 10} more"
-            QMessageBox.warning(self, "Batch complete with errors", msg + "\n\n" + details)
+            title = "Batch cancelled with errors" if r.cancelled else "Batch complete with errors"
+            QMessageBox.warning(self, title, msg + "\n\n" + details)
+        elif r.cancelled:
+            QMessageBox.information(self, "Batch cancelled", msg)
         else:
             QMessageBox.information(self, "Batch complete", msg)
 

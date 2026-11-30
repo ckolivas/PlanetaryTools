@@ -87,6 +87,7 @@ class BatchResult:
     processed: int = 0
     skipped: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
+    cancelled: bool = False
 
 
 def _json_safe(value: Any) -> Any:
@@ -444,6 +445,7 @@ def run_batch(
     preserve_tree: bool = False,
     input_root: Path | None = None,
     on_progress: _PROGRESS | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> BatchResult:
     if not steps:
         raise ValueError("Pipeline must contain at least one filter step.")
@@ -457,13 +459,30 @@ def run_batch(
     )
 
     for i, (in_path, out_path) in enumerate(zip(input_paths, destinations)):
+        if cancelled is not None and cancelled():
+            result.cancelled = True
+            break
         msg = in_path.name
         if on_progress:
             on_progress(i, total, msg)
         try:
             # Batch Auto measures its current step input, not document context.
             doc = load_image(in_path, pin_noise=False)
-            processed = apply_pipeline(doc.data, doc.is_grayscale, steps)
+            if cancelled is None:
+                processed = apply_pipeline(doc.data, doc.is_grayscale, steps)
+            else:
+                out = [doc.data]
+                completed = run_steps(
+                    doc.data,
+                    doc.is_grayscale,
+                    steps,
+                    on_step=lambda _i, _step, arr: out.__setitem__(0, arr),
+                    cancelled=cancelled,
+                )
+                if completed < len(steps) or cancelled():
+                    result.cancelled = True
+                    break
+                processed = out[0]
             doc.set_data(processed)
 
             out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -473,7 +492,7 @@ def run_batch(
         except Exception as exc:
             result.failed.append((str(in_path), str(exc)))
 
-    if on_progress:
+    if on_progress and not result.cancelled:
         on_progress(total, total, "Done")
     return result
 
