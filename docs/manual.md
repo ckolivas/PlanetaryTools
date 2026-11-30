@@ -229,6 +229,11 @@ Interpolation sets how new pixels are worked out from the original ones:
 - **Cubic** is sharper than Linear, with slight overshoot at hard edges.
 - **Lanczos**, the default, keeps the most fine detail, with the most overshoot. Try Cubic or Linear if enlarging leaves fringes along a limb or around a moon.
 
+Lanczos gives the sharpest results, followed by Cubic and then Linear. The sharpest is not always the best choice:
+
+- **Upscaling before sharpening:** use Cubic. Sharpening exaggerates the overshoot Lanczos leaves at edges, which can show as artefacts.
+- **Downscaling:** Linear has a denoising effect, because it smooths noise more than Cubic or Lanczos. It also softens fine detail slightly more.
+
 When shrinking, all three average the original pixels that fall within each new one, which limits false patterns from fine detail. Batch steps and saved workflows keep the method. Ones saved before this option use Lanczos, as they did before.
 
 ### Practical use
