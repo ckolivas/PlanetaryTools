@@ -282,7 +282,7 @@ class FieldDerotateDialog(QDialog):
             "Mask below minimum + percentage × (maximum − minimum), "
             "measured separately for each image in perceptual (sRGB) brightness."
         )
-        add_spin_row(of, "Bottom of brightness range", self._mask_percent)
+        add_spin_row(of, "Brightness mask", self._mask_percent)
         self._mask_enabled.toggled.connect(self._on_match_options_changed)
         self._mask_percent.valueChanged.connect(self._on_match_options_changed)
         self._subpixel = QCheckBox("Subpixel alignment")
@@ -305,7 +305,7 @@ class FieldDerotateDialog(QDialog):
         out_row.addWidget(browse)
         ouf.addRow("Folder", out_row)
         self._suffix = QLineEdit("_derot")
-        ouf.addRow("Suffix", self._suffix)
+        ouf.addRow("Filename suffix", self._suffix)
         self._bit_depth = QComboBox()
         self._bit_depth.addItem("32-bit float", 32)
         self._bit_depth.addItem("16-bit", 16)
@@ -315,7 +315,7 @@ class FieldDerotateDialog(QDialog):
         self._bit_depth.currentIndexChanged.connect(
             lambda _index: remember_output_option("alignDepth", self._bit_depth.currentData())
         )
-        ouf.addRow("Bit depth", self._bit_depth)
+        ouf.addRow("Output depth", self._bit_depth)
         self._out_group = out
         root.addWidget(out)
 
@@ -328,7 +328,7 @@ class FieldDerotateDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self._est_btn = QPushButton("Estimate")
         self._est_btn.clicked.connect(self._estimate)
-        self._run_btn = QPushButton("Run…")
+        self._run_btn = QPushButton("Run")
         self._run_btn.clicked.connect(self._run)
         buttons.addButton(self._est_btn, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self._run_btn, QDialogButtonBox.ButtonRole.ActionRole)
@@ -388,7 +388,9 @@ class FieldDerotateDialog(QDialog):
         self._append_paths(paths)
 
     def _pick_output(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select output folder")
+        current = self._output_dir.text().strip()
+        start = current if current and Path(current).expanduser().is_dir() else last_open_directory()
+        folder = QFileDialog.getExistingDirectory(self, "Select output folder", start)
         if folder:
             self._output_dir.setText(folder)
 

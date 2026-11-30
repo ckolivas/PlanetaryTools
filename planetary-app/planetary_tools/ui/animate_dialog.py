@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -156,9 +157,10 @@ class AnimateDialog(QDialog):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
             self._table.setColumnHidden(column, True)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self._table.verticalHeader().setVisible(False)
         self._table.setMinimumHeight(140)
+        QShortcut(QKeySequence.StandardKey.Delete, self._table).activated.connect(self._remove)
         fl.addWidget(self._table)
 
         order = QHBoxLayout()
@@ -388,13 +390,19 @@ class AnimateDialog(QDialog):
     def _remove(self) -> None:
         if self._busy():
             return
-        row = self._table.currentRow()
-        if row < 0 or row >= len(self._paths):
-            return
-        del self._paths[row]
+        rows = sorted({idx.row() for idx in self._table.selectedIndexes()})
+        if not rows:
+            row = self._table.currentRow()
+            if 0 <= row < len(self._paths):
+                rows = [row]
+            else:
+                return
+        for row in reversed(rows):
+            if 0 <= row < len(self._paths):
+                del self._paths[row]
         self._refresh_table()
         if self._paths:
-            self._table.setCurrentCell(min(row, len(self._paths) - 1), _COL_FILE)
+            self._table.setCurrentCell(min(rows[0], len(self._paths) - 1), _COL_FILE)
         elif self._auto_output:
             self._output.clear()
 

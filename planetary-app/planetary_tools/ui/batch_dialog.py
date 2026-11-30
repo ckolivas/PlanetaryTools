@@ -7,6 +7,7 @@ from os.path import commonpath
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -47,7 +48,11 @@ from planetary_tools.ui.busy import BusyState
 from planetary_tools.ui.file_dialog import QFileDialog
 from planetary_tools.ui.file_drop import ImageDropTarget, FileDropList
 from planetary_tools.ui.file_filters import image_file_filters
-from planetary_tools.ui.recent_files import last_open_directory, remember_open_path
+from planetary_tools.ui.recent_files import (
+    last_open_directory,
+    remember_open_path,
+    remember_save_path,
+)
 from planetary_tools.ui.recent_files import last_output_option, remember_output_option
 
 
@@ -152,6 +157,9 @@ class BatchDialog(QDialog):
         self._input_list.setTextElideMode(Qt.TextElideMode.ElideNone)
         self._input_list.setMinimumHeight(90)
         self._input_list.setMaximumHeight(160)
+        QShortcut(QKeySequence.StandardKey.Delete, self._input_list).activated.connect(
+            self._remove_input_files
+        )
         in_layout.addRow(self._input_list)
         remove_files = QPushButton("Remove")
         remove_files.clicked.connect(self._remove_input_files)
@@ -169,6 +177,11 @@ class BatchDialog(QDialog):
         self._pipe_group = QGroupBox("Filter pipeline")
         pipe_layout = QVBoxLayout(self._pipe_group)
         self._step_list = QListWidget()
+        self._step_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self._step_list.model().rowsMoved.connect(self._on_steps_reordered)
+        QShortcut(QKeySequence.StandardKey.Delete, self._step_list).activated.connect(
+            self._remove_step
+        )
         pipe_layout.addWidget(self._step_list)
 
         filter_row = QHBoxLayout()
@@ -407,6 +420,21 @@ class BatchDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, i)
             self._step_list.addItem(item)
 
+    def _on_steps_reordered(self, *_args) -> None:
+        if self._busy():
+            self._refresh_step_list()
+            return
+        order = [
+            self._step_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self._step_list.count())
+        ]
+        if len(order) == len(self._steps) and sorted(order) == list(range(len(self._steps))):
+            self._steps = [self._steps[i] for i in order]
+        row = self._step_list.currentRow()
+        self._refresh_step_list()
+        if 0 <= row < len(self._steps):
+            self._step_list.setCurrentRow(row)
+
     def _refresh_preset_combo(self) -> None:
         fid = self._filter_combo.currentData()
         self._preset_combo.blockSignals(True)
@@ -578,7 +606,7 @@ class BatchDialog(QDialog):
             out = Path(path)
             if out.suffix.lower() != WORKFLOW_EXTENSION:
                 out = out.with_suffix(WORKFLOW_EXTENSION)
-            remember_open_path(str(out))
+            remember_save_path(str(out))
             self._status.setText(f"Saved workflow to {out.name}")
         except Exception as exc:
             QMessageBox.critical(self, "Save workflow failed", str(exc))

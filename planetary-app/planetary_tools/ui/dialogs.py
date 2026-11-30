@@ -515,11 +515,19 @@ class _FilterDialog(QWidget):
         if name == _PRESET_NONE or name in reserved_preset_names(self.filter_id):
             QMessageBox.warning(self, "Save Preset", f'"{name}" is a reserved preset name.')
             return
-        is_new = name not in self._presets
+        if name in self._presets:
+            reply = QMessageBox.question(
+                self,
+                "Overwrite Preset",
+                f'Replace the saved preset "{name}"?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
         self._presets[name] = self.reusable_params()
         save_presets(self.filter_id, self._presets)
-        if is_new:
-            self._preset_combo.addItem(name)
+        self._populate_preset_combo()
         self._set_combo_to(name)
 
     def _delete_preset(self) -> None:
@@ -529,9 +537,18 @@ class _FilterDialog(QWidget):
             return
         if name not in self._presets:
             return
+        reply = QMessageBox.question(
+            self,
+            "Delete Preset",
+            f'Delete the saved preset "{name}"?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         del self._presets[name]
         save_presets(self.filter_id, self._presets)
-        self._preset_combo.removeItem(self._preset_combo.currentIndex())
+        self._populate_preset_combo()
         self._set_combo_to("Last")
 
     def save_last_preset(self) -> None:
@@ -942,7 +959,7 @@ class WaveletSharpenDialog(_AutoSearchMixin, _FilterDialog):
         auto_layout.setContentsMargins(0, 0, 0, 0)
         self.auto_apply = QPushButton("Auto")
         self.auto_apply.setToolTip(
-            "Search fine/medium/coarse to meet the target noise and contrast "
+            "Search fine/medium/coarse/chunky to meet the target noise and contrast "
             "without exceeding either. Stays pressed until a setting is changed "
             "or it is clicked again; while pressed, batch steps search each image."
         )
@@ -1538,7 +1555,7 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
         auto_layout.setContentsMargins(0, 0, 0, 0)
         self.auto_apply = QPushButton("Auto")
         self.auto_apply.setToolTip(
-            "Binary-search amount to meet the target noise and contrast "
+            "Search amount to meet the target noise and contrast "
             "without exceeding either. Stays pressed until a setting is changed "
             "or it is clicked again; while pressed, batch steps search each image."
         )
@@ -2620,7 +2637,7 @@ def edit_filter_params(
         widgets["luminance"] = luminance
         auto_box = QCheckBox("Auto")
         auto_box.setToolTip(
-            "Per image, binary-search amount to meet the noise and contrast "
+            "Per image, search amount to meet the noise and contrast "
             "targets without exceeding either. Manual amount is ignored."
         )
         auto_box.setChecked(bool(params.get("auto", fdef.default_params.get("auto", False))))

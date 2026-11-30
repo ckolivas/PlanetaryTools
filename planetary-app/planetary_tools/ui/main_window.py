@@ -562,7 +562,7 @@ class MainWindow(QMainWindow):
 
         self._rotate_act = QAction("&Rotate Image…", self)
         self._rotate_act.setToolTip(
-            "Rotate the image with high-quality bicubic resampling. Positive "
+            "Rotate or flip the image with high-quality bicubic resampling. Positive "
             "angles are counter-clockwise; the canvas expands to fit unless "
             "cropped."
         )
@@ -594,7 +594,7 @@ class MainWindow(QMainWindow):
         self._denoise_act.triggered.connect(self._run_wavelet_denoise)
         enhance_menu.addAction(self._denoise_act)
 
-        self._fft_denoise_act = QAction("FFT Denoise…", self)
+        self._fft_denoise_act = QAction("&FFT Denoise…", self)
         self._fft_denoise_act.setToolTip("Reduce frequency-domain noise with a smooth cutoff and automatic starting points.")
         self._fft_denoise_act.triggered.connect(self._run_fft_denoise)
         enhance_menu.addAction(self._fft_denoise_act)
@@ -614,7 +614,7 @@ class MainWindow(QMainWindow):
         self._moon_enhance_act.triggered.connect(self._run_moon_enhance)
         enhance_menu.addAction(self._moon_enhance_act)
 
-        self._deglow_act = QAction("Deglow…", self)
+        self._deglow_act = QAction("De&glow…", self)
         self._deglow_act.setToolTip("Reduce diffuse glow around the planet while protecting the disk and rings.")
         self._deglow_act.triggered.connect(self._run_deglow)
         enhance_menu.addAction(self._deglow_act)
@@ -640,7 +640,7 @@ class MainWindow(QMainWindow):
         enhance_menu.setToolTipsVisible(True)
 
         colours_menu = self.menuBar().addMenu("&Colours")
-        self._stretch_act = QAction("Stretch Contrast &OKLab", self)
+        self._stretch_act = QAction("Stretch Contrast &OKLab…", self)
         self._stretch_act.setToolTip(
             "Stretch contrast in OKLab lightness while preserving colour."
         )
@@ -673,12 +673,12 @@ class MainWindow(QMainWindow):
 
         self._extract_component_act = QAction("E&xtract Component…", self)
         self._extract_component_act.setToolTip(
-            "Extract BT.709 or OKLab luminance, RGB mean, RGB, or CMY as a greyscale image."
+            "Extract BT.709 or OKLab luminance, RGB mean, RGB, or CMY as greyscale, or invert the image."
         )
         self._extract_component_act.triggered.connect(self._run_extract_component)
         colours_menu.addAction(self._extract_component_act)
 
-        self._align_rgb_act = QAction("&Align RGB", self)
+        self._align_rgb_act = QAction("&Align RGB…", self)
         self._align_rgb_act.setToolTip(
             "Align red and blue to green with adjustable brightness masking and derotation."
         )
@@ -727,7 +727,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(self._optical_act)
         self._animate_act = QAction("&Animate…", self)
         self._animate_act.setToolTip(
-            "Write a looping GIF, animated PNG, or WebP from a sequence of stills."
+            "Write a looping GIF, animated PNG, WebP, or MP4 video from a sequence of stills, with optional motion interpolation."
         )
         self._animate_act.triggered.connect(self._run_animate)
         tools_menu.addAction(self._animate_act)
@@ -761,9 +761,15 @@ class MainWindow(QMainWindow):
         view_menu.addAction(zoom_out)
 
         actual = QAction("&Actual Size (100%)", self)
+        actual.setShortcut(QKeySequence("Ctrl+0"))
         actual.setToolTip("Reset the zoom level to 100%.")
         actual.triggered.connect(lambda: self._canvas.set_zoom(1.0))
         view_menu.addAction(actual)
+
+        fit = QAction("&Fit to Window", self)
+        fit.setToolTip("Fit the entire image in the window.")
+        fit.triggered.connect(self._canvas.zoom_to_fit)
+        view_menu.addAction(fit)
         view_menu.setToolTipsVisible(True)
 
         help_menu = self.menuBar().addMenu("&Help")
@@ -1245,9 +1251,6 @@ class MainWindow(QMainWindow):
         self._update_actions()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._guard_filter_dialog("Close", self.close):
-            event.ignore()
-            return
         if self._confirm_unsaved_changes("before closing"):
             self._on_filter_dock_closed()
             event.accept()
