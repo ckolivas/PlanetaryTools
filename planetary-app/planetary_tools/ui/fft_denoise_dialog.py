@@ -135,13 +135,13 @@ class FftDenoiseDialog(_FilterDialog):
     def _build_filter_params(self):
         self.graph = SpectrumGraph()
         self._form.addRow(self.graph)
-        self.start = self._add_double('Start (% Nyquist)', 60, MIN_START, 141.4, 1)
-        self.feather = self._add_double('Feather width (%)', 40, .5, MAX_FEATHER, 1)
-        self.curve = self._add_double('Curve', -2, -5, 5, .1)
+        self.start = self._add_double('Start (% Nyquist)', 60, MIN_START, 141.4, 1,
+                                      on_change=self._manual_changed)
+        self.feather = self._add_double('Feather width (%)', 40, .5, MAX_FEATHER, 1,
+                                        on_change=self._manual_changed)
+        self.curve = self._add_double('Curve', -2, -5, 5, .1, on_change=self._manual_changed)
         for spin in (self.start, self.feather, self.curve):
             spin.setKeyboardTracking(False)
-            spin.valueChanged.disconnect()
-            spin.valueChanged.connect(self._manual_changed)
         self.start.setToolTip('Frequencies below this point are retained. Negative Start values begin the transition before zero, '
                               'attenuating even the lowest frequencies. 100% = 0.5 cycles/pixel.')
         self.feather.setToolTip('Width from the start to complete suppression. Wider transitions reduce ringing.')

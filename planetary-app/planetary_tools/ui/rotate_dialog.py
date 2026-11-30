@@ -7,7 +7,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -15,6 +14,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
+
+from planetary_tools.ui.value_slider import DoubleSpinBox, add_spin_row
 
 
 class RotateImageDialog(QDialog):
@@ -42,7 +43,7 @@ class RotateImageDialog(QDialog):
         )
 
         form = QFormLayout()
-        self._angle = QDoubleSpinBox()
+        self._angle = DoubleSpinBox()
         self._angle.setRange(-3600.0, 3600.0)
         self._angle.setDecimals(2)
         self._angle.setSingleStep(0.01)
@@ -54,7 +55,7 @@ class RotateImageDialog(QDialog):
             "Rotation angle in degrees. Positive = counter-clockwise (CCW). "
             "Uses high-quality bicubic resampling (best Pillow allows for float)."
         )
-        form.addRow("Angle", self._angle)
+        add_spin_row(form, "Angle", self._angle, lo=-180.0, hi=180.0, centre=0.0, power=3)
 
         presets = QHBoxLayout()
         btn_ccw = QPushButton("90° CCW")

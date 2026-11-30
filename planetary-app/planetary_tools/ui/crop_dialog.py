@@ -11,7 +11,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +24,7 @@ from planetary_tools.core.crop import (
     rect_from_size_offset,
 )
 from planetary_tools.ui.busy import busy_cursor
+from planetary_tools.ui.value_slider import SpinBox, add_spin_row
 
 
 class CropImageDialog(QWidget):
@@ -66,7 +66,7 @@ class CropImageDialog(QWidget):
         layout.addWidget(hint)
 
         form = QFormLayout()
-        self._width = QSpinBox()
+        self._width = SpinBox()
         self._width.setRange(1, max_dim)
         self._width.setValue(self._img_w)
         self._width.setSuffix(" px")
@@ -74,9 +74,9 @@ class CropImageDialog(QWidget):
             "Output width in pixels. Larger than the image expands the canvas."
         )
         self._width.valueChanged.connect(self._on_geometry_changed)
-        form.addRow("Width", self._width)
+        add_spin_row(form, "Width", self._width, hi=2 * self._img_w, centre=self._img_w)
 
-        self._height = QSpinBox()
+        self._height = SpinBox()
         self._height.setRange(1, max_dim)
         self._height.setValue(self._img_h)
         self._height.setSuffix(" px")
@@ -84,9 +84,9 @@ class CropImageDialog(QWidget):
             "Output height in pixels. Larger than the image expands the canvas."
         )
         self._height.valueChanged.connect(self._on_geometry_changed)
-        form.addRow("Height", self._height)
+        add_spin_row(form, "Height", self._height, hi=2 * self._img_h, centre=self._img_h)
 
-        self._offset_x = QSpinBox()
+        self._offset_x = SpinBox()
         self._offset_x.setRange(-max_dim, max_dim)
         self._offset_x.setValue(0)
         self._offset_x.setSuffix(" px")
@@ -95,9 +95,9 @@ class CropImageDialog(QWidget):
             "Positive moves the output to the right."
         )
         self._offset_x.valueChanged.connect(self._on_geometry_changed)
-        form.addRow("Offset X", self._offset_x)
+        add_spin_row(form, "Offset X", self._offset_x, lo=-self._img_w, hi=self._img_w)
 
-        self._offset_y = QSpinBox()
+        self._offset_y = SpinBox()
         self._offset_y.setRange(-max_dim, max_dim)
         self._offset_y.setValue(0)
         self._offset_y.setSuffix(" px")
@@ -106,7 +106,7 @@ class CropImageDialog(QWidget):
             "Positive moves the output down."
         )
         self._offset_y.valueChanged.connect(self._on_geometry_changed)
-        form.addRow("Offset Y", self._offset_y)
+        add_spin_row(form, "Offset Y", self._offset_y, lo=-self._img_h, hi=self._img_h)
 
         recentre_btn = QPushButton("Recentre")
         recentre_btn.setToolTip("Reset both offsets to zero, keeping the current size.")
@@ -120,7 +120,7 @@ class CropImageDialog(QWidget):
 
         auto_box = QGroupBox("Autocrop")
         auto_form = QFormLayout(auto_box)
-        self._border = QSpinBox()
+        self._border = SpinBox()
         self._border.setRange(0, max_dim)
         self._border.setValue(DEFAULT_BORDER_PX)
         self._border.setSuffix(" px")
@@ -128,9 +128,9 @@ class CropImageDialog(QWidget):
             "Pixels kept around the detected object on every side. "
             "If that reaches past the frame, the canvas expands."
         )
-        auto_form.addRow("Border", self._border)
+        add_spin_row(auto_form, "Border", self._border, hi=1000, power=2)
 
-        self._min_bright = QSpinBox()
+        self._min_bright = SpinBox()
         self._min_bright.setRange(0, 100)
         self._min_bright.setValue(int(DEFAULT_MIN_BRIGHTNESS_PCT))
         self._min_bright.setSuffix(" %")
@@ -138,7 +138,7 @@ class CropImageDialog(QWidget):
             "Pixels at least this bright relative to the image peak are "
             "treated as the central object. Default 10%."
         )
-        auto_form.addRow("Min brightness", self._min_bright)
+        add_spin_row(auto_form, "Min brightness", self._min_bright)
 
         auto_btn = QPushButton("Autocrop")
         auto_btn.setToolTip(

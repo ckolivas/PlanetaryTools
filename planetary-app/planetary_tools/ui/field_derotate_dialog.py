@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -45,6 +44,7 @@ from planetary_tools.ui.file_drop import ImageDropTarget, FileDropTable
 from planetary_tools.ui.file_filters import image_file_filters
 from planetary_tools.ui.recent_files import last_open_directory, remember_open_path
 from planetary_tools.ui.recent_files import last_output_option, remember_output_option
+from planetary_tools.ui.value_slider import DoubleSpinBox, add_spin_row
 
 _COL_FILE = 0
 _COL_ANGLE = 1
@@ -251,7 +251,7 @@ class FieldDerotateDialog(QDialog):
         )
         self._derotate.toggled.connect(self._on_derotate_toggled)
         of.addRow(self._derotate)
-        self._max_angle = QDoubleSpinBox()
+        self._max_angle = DoubleSpinBox()
         self._max_angle.setRange(0.5, 180.0)
         self._max_angle.setDecimals(2)
         self._max_angle.setSingleStep(1.0)
@@ -261,7 +261,7 @@ class FieldDerotateDialog(QDialog):
             "Search this many degrees either side of 0. Warns if the "
             "best match sits on the limit. Used only when Derotate is on."
         )
-        of.addRow("Max search angle", self._max_angle)
+        add_spin_row(of, "Max search angle", self._max_angle, power=2)
         self._max_angle.valueChanged.connect(self._on_match_options_changed)
         self._mask_enabled = QCheckBox("Mask dim pixels")
         self._mask_enabled.setChecked(True)
@@ -270,7 +270,7 @@ class FieldDerotateDialog(QDialog):
             "brightness range. The saved images retain all their original pixels."
         )
         of.addRow(self._mask_enabled)
-        self._mask_percent = QDoubleSpinBox()
+        self._mask_percent = DoubleSpinBox()
         self._mask_percent.setRange(0, 100)
         self._mask_percent.setDecimals(1)
         self._mask_percent.setSingleStep(1)
@@ -281,7 +281,7 @@ class FieldDerotateDialog(QDialog):
             "Mask below minimum + percentage × (maximum − minimum), "
             "measured separately for each image in perceptual (sRGB) brightness."
         )
-        of.addRow("Bottom of brightness range", self._mask_percent)
+        add_spin_row(of, "Bottom of brightness range", self._mask_percent)
         self._mask_enabled.toggled.connect(self._on_match_options_changed)
         self._mask_percent.valueChanged.connect(self._on_match_options_changed)
         self._subpixel = QCheckBox("Subpixel alignment")

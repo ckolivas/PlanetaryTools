@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -21,7 +20,6 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -52,6 +50,7 @@ from planetary_tools.ui.recent_files import (
     remember_open_path,
     remember_save_path,
 )
+from planetary_tools.ui.value_slider import DoubleSpinBox, SpinBox, add_spin_row
 
 _COL_FILE = 0
 _FORMAT_FILTERS = {
@@ -182,7 +181,7 @@ class AnimateDialog(QDialog):
 
         opts = QGroupBox("Animation")
         of = QFormLayout(opts)
-        self._fps = QDoubleSpinBox()
+        self._fps = DoubleSpinBox()
         self._fps.setRange(0.1, 60.0)
         self._fps.setDecimals(1)
         self._fps.setSingleStep(0.1)
@@ -190,7 +189,7 @@ class AnimateDialog(QDialog):
         self._fps.setSuffix(" fps")
         self._fps.valueChanged.connect(self._update_delay_hint)
         self._fps.valueChanged.connect(lambda value: remember_output_option("animationFps", value))
-        of.addRow("Frame rate", self._fps)
+        add_spin_row(of, "Frame rate", self._fps, power=2)
 
         self._motion_interpolation = QCheckBox("Generate frames with motion interpolation")
         self._motion_interpolation.setChecked(
@@ -201,7 +200,7 @@ class AnimateDialog(QDialog):
             "missing frames using built-in motion interpolation. Use aligned images for best results."
         )
         of.addRow(self._motion_interpolation)
-        self._frame_interval = QDoubleSpinBox()
+        self._frame_interval = DoubleSpinBox()
         self._frame_interval.setRange(0.1, 1440.0)
         self._frame_interval.setDecimals(1)
         self._frame_interval.setSingleStep(1.0)
@@ -214,7 +213,7 @@ class AnimateDialog(QDialog):
             "Capture times round to the nearest interval (halfway rounds up). "
             "Files rounding to the same time need a smaller interval or one file removed."
         )
-        of.addRow("Frame interval", self._frame_interval)
+        add_spin_row(of, "Frame interval", self._frame_interval, power=3)
         self._timing_hint = QLabel("")
         self._timing_hint.setWordWrap(True)
         self._timing_hint.setMinimumHeight(self._timing_hint.fontMetrics().lineSpacing() * 3 + 8)
@@ -262,7 +261,7 @@ class AnimateDialog(QDialog):
         )
         of.addRow("GIF quality", self._gif_quality)
 
-        self._mp4_crf = QSpinBox()
+        self._mp4_crf = SpinBox()
         self._mp4_crf.setRange(0, 51)
         self._mp4_crf.setValue(0)
         self._mp4_crf.setSpecialValueText("0 (lossless)")
@@ -272,9 +271,9 @@ class AnimateDialog(QDialog):
             "lower quality and smaller files. Lossless preserves the 8-bit "
             "RGB animation frames, without colour subsampling."
         )
-        of.addRow("MP4 constant quality", self._mp4_crf)
+        add_spin_row(of, "MP4 constant quality", self._mp4_crf)
 
-        self._webp_quality = QSpinBox()
+        self._webp_quality = SpinBox()
         self._webp_quality.setRange(1, 100)
         self._webp_quality.setValue(99)
         self._webp_quality.setKeyboardTracking(False)
@@ -282,7 +281,7 @@ class AnimateDialog(QDialog):
             "WebP quality: 100 is lossless; lower values are lossy and give "
             "smaller files. Lossless WebP of noisy sky backgrounds is very large."
         )
-        of.addRow("WebP quality", self._webp_quality)
+        add_spin_row(of, "WebP quality", self._webp_quality)
 
         self._delay_hint = QLabel("")
         self._delay_hint.setWordWrap(True)

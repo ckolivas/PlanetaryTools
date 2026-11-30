@@ -10,11 +10,12 @@ from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPainter, Q
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox,
     QFormLayout, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPlainTextEdit,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
 from planetary_tools.core.colour import srgb_to_linear
 from planetary_tools.core.presets import load_presets, reserved_preset_names, save_presets
+from planetary_tools.ui.value_slider import SpinBox, add_spin_row
 
 # Saved caption settings live with the filter presets, under this name.
 CAPTION_PRESET_ID = "caption"
@@ -145,13 +146,13 @@ class CaptionDialog(QDialog):
         self.font_family = QFontComboBox()
         self.font_family.setCurrentFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont))
         form.addRow('Font', self.font_family)
-        self.font_size = QSpinBox()
+        self.font_size = SpinBox()
         self.font_size.setRange(1, 2048)
         self.font_size.setValue(12)
         self.font_size.setSuffix(' px')
         self.font_size.setKeyboardTracking(False)
         self.font_size.setToolTip('Font size in image pixels, independent of canvas zoom and display scaling.')
-        form.addRow('Font size', self.font_size)
+        add_spin_row(form, 'Font size', self.font_size, hi=max(200, height // 4), power=2)
         style = QHBoxLayout()
         self.bold, self.underline, self.italic = (QCheckBox(label) for label in ('Bold', 'Underline', 'Italic'))
         for box in (self.bold, self.underline, self.italic):
@@ -165,13 +166,13 @@ class CaptionDialog(QDialog):
         self.colour.setCurrentIndex(self.colour.findData('white'))
         self.colour.setMaxVisibleItems(16)
         form.addRow('Text colour', self.colour)
-        self.border = QSpinBox()
+        self.border = SpinBox()
         self.border.setRange(0, max(0, (min(width, height)-1)//2))
         self.border.setValue(min(10, self.border.maximum()))
         self.border.setSuffix(' px')
         self.border.setKeyboardTracking(False)
         self.border.setToolTip('Distance from the visible text to the nearest top/bottom and left/right image edges. Centre positions are horizontally centred.')
-        form.addRow('Border', self.border)
+        add_spin_row(form, 'Border', self.border, power=2)
         self.message = QLabel()
         self.message.setWordWrap(True)
         root.addWidget(self.message)

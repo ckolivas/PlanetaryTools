@@ -56,7 +56,17 @@ from planetary_tools.filters.registry import (
 )
 from planetary_tools.ui.busy import busy_cursor, cancellable
 from planetary_tools.ui.histogram import RgbHistogramWidget
-from planetary_tools.ui.scale_dialog import make_interpolation_combo
+from planetary_tools.ui.scale_dialog import (
+    SCALE_PERCENT_SLIDER,
+    make_interpolation_combo,
+)
+from planetary_tools.ui.value_slider import (
+    DoubleSpinBox,
+    SpinBox,
+    ValueSlider,
+    add_spin_row,
+    slider_row,
+)
 
 FilterFunc = Callable[[np.ndarray, bool], np.ndarray]
 
@@ -78,6 +88,12 @@ _LEVEL_CHANNEL_LABELS = {
 }
 
 FILTER_PANEL_WIDTH = 330
+
+_NEUTRAL_AT_ONE = {"centre": 1.0, "power": 2}
+
+
+def _deglow_slider(key: str) -> dict[str, float]:
+    return {} if key == "amount" or key.startswith("blackpoint_") else {"power": 2}
 
 
 def _fit_spin_width(spin: QDoubleSpinBox | QSpinBox) -> None:
@@ -102,7 +118,7 @@ def _make_level_pct_spin(
     *,
     on_change: Callable[[], None] | None = None,
 ) -> QDoubleSpinBox:
-    spin = QDoubleSpinBox()
+    spin = DoubleSpinBox()
     spin.setRange(0.0, 100.0)
     spin.setDecimals(1)
     spin.setSingleStep(0.5)
@@ -121,18 +137,20 @@ def _make_level_pct_pair_row(
     on_change: Callable[[], None] | None = None,
 ) -> tuple[QWidget, QDoubleSpinBox, QDoubleSpinBox]:
     row = QWidget()
-    layout = QHBoxLayout(row)
+    layout = QGridLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(4)
     min_spin = _make_level_pct_spin(min_default, on_change=on_change)
     max_spin = _make_level_pct_spin(max_default, on_change=on_change)
-    layout.addWidget(min_spin)
+    layout.addWidget(min_spin, 0, 0)
     dash = QLabel("–")
     dash.setFixedWidth(dash.fontMetrics().horizontalAdvance("–") + 6)
     dash.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    layout.addWidget(dash)
-    layout.addWidget(max_spin)
-    layout.addStretch()
+    layout.addWidget(dash, 0, 1)
+    layout.addWidget(max_spin, 0, 2)
+    layout.addWidget(ValueSlider(min_spin), 1, 0)
+    layout.addWidget(ValueSlider(max_spin), 1, 2)
+    layout.setColumnStretch(3, 1)
     return row, min_spin, max_spin
 
 
@@ -170,10 +188,10 @@ def _make_matrix_grid(
 
     widgets: list[list[QDoubleSpinBox]] = []
     for row_idx, row_label in enumerate(_MATRIX_OUTPUT_LABELS):
-        grid.addWidget(QLabel(row_label), row_idx + 1, 0)
+        grid.addWidget(QLabel(row_label), 2 * row_idx + 1, 0)
         row_widgets: list[QDoubleSpinBox] = []
         for col_idx in range(3):
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setRange(-10.0, 10.0)
             spin.setDecimals(3)
             spin.setSingleStep(0.01)
@@ -181,7 +199,8 @@ def _make_matrix_grid(
             _fit_spin_width(spin)
             if on_change is not None:
                 spin.valueChanged.connect(lambda _: on_change())
-            grid.addWidget(spin, row_idx + 1, col_idx + 1)
+            grid.addWidget(spin, 2 * row_idx + 1, col_idx + 1)
+            grid.addWidget(ValueSlider(spin, lo=-2.0, hi=2.0), 2 * row_idx + 2, col_idx + 1)
             row_widgets.append(spin)
         widgets.append(row_widgets)
 
@@ -637,14 +656,17 @@ class _FilterDialog(QWidget):
         maximum: float,
         step: float = 0.1,
         decimals: int = 1,
+        on_change: Callable[[], None] | None = None,
+        **slider: float,
     ) -> QDoubleSpinBox:
-        spin = QDoubleSpinBox()
+        spin = DoubleSpinBox()
         spin.setRange(minimum, maximum)
         spin.setDecimals(decimals)
         spin.setSingleStep(step)
         spin.setValue(default)
-        spin.valueChanged.connect(lambda _: self.params_changed.emit())
-        self._form.addRow(label, spin)
+        changed = on_change or self.params_changed.emit
+        spin.valueChanged.connect(lambda _: changed())
+        add_spin_row(self._form, label, spin, **slider)
         return spin
 
     def _on_clamp_high_toggled(self, enabled: bool) -> None:
@@ -888,10 +910,10 @@ class WaveletSharpenDialog(_AutoSearchMixin, _FilterDialog):
         self._auto_wavelet_sharpen_channel_params = auto_wavelet_sharpen_channel_params
 
         fdef = FILTERS[self.filter_id]
-        self.fine = self._add_double("Fine", fdef.default_params["fine"], 0.0, 300.0)
-        self.medium = self._add_double("Medium", fdef.default_params["medium"], 0.0, 300.0)
-        self.coarse = self._add_double("Coarse", fdef.default_params["coarse"], 0.0, 300.0)
-        self.chunky = self._add_double("Chunky", fdef.default_params["chunky"], 0.0, 300.0)
+        self.fine = self._add_double("Fine", fdef.default_params["fine"], 0.0, 300.0, power=2)
+        self.medium = self._add_double("Medium", fdef.default_params["medium"], 0.0, 300.0, power=2)
+        self.coarse = self._add_double("Coarse", fdef.default_params["coarse"], 0.0, 300.0, power=2)
+        self.chunky = self._add_double("Chunky", fdef.default_params["chunky"], 0.0, 300.0, power=2)
 
         self.luminance = QCheckBox("Luminance (BT.709)")
         self.luminance.setToolTip(
@@ -919,15 +941,15 @@ class WaveletSharpenDialog(_AutoSearchMixin, _FilterDialog):
         self._form.addRow(auto_row)
         self._add_per_channel_option(auto_layout)
 
-        self.target_noise = QDoubleSpinBox()
+        self.target_noise = DoubleSpinBox()
         self.target_noise.setRange(0.0, 20.0)
         self.target_noise.setDecimals(1)
         self.target_noise.setSingleStep(0.1)
         self.target_noise.setValue(float(fdef.default_params.get("target_noise", 3.0)))
         self.target_noise.setToolTip("Maximum peak-normalized noise score to allow.")
-        self._form.addRow("Target noise", self.target_noise)
+        add_spin_row(self._form, "Target noise", self.target_noise)
 
-        self.target_contrast = QDoubleSpinBox()
+        self.target_contrast = DoubleSpinBox()
         self.target_contrast.setRange(0.0, 100.0)
         self.target_contrast.setDecimals(0)
         self.target_contrast.setSingleStep(1.0)
@@ -937,7 +959,7 @@ class WaveletSharpenDialog(_AutoSearchMixin, _FilterDialog):
         self.target_contrast.setToolTip(
             "Target brightness increase (percent), matched without going over."
         )
-        self._form.addRow("Target contrast", self.target_contrast)
+        add_spin_row(self._form, "Target contrast", self.target_contrast)
         self._init_auto_button((
             self.fine, self.medium, self.coarse, self.chunky, self.luminance,
             self.per_channel, self.target_noise, self.target_contrast,
@@ -1220,7 +1242,7 @@ class MoonEnhanceDialog(_FilterDialog):
             "Multiplier on each moon's measured size for the brightening "
             "region."
         )
-        self.planet_margin = QDoubleSpinBox()
+        self.planet_margin = DoubleSpinBox()
         self.planet_margin.setRange(1.0, 2000.0)
         self.planet_margin.setDecimals(0)
         self.planet_margin.setSingleStep(1.0)
@@ -1243,12 +1265,12 @@ class MoonEnhanceDialog(_FilterDialog):
         margin_row = QWidget()
         margin_layout = QHBoxLayout(margin_row)
         margin_layout.setContentsMargins(0, 0, 0, 0)
-        margin_layout.addWidget(self.planet_margin, stretch=1)
+        margin_layout.addLayout(slider_row(self.planet_margin, power=2), stretch=1)
         margin_layout.addWidget(self.margin_auto)
         self._form.addRow("Planet margin", margin_row)
         self.max_moons = self._add_double(
             "Max moons", fdef.default_params["max_moons"], 1.0, 100.0,
-            step=1.0, decimals=0,
+            step=1.0, decimals=0, power=2,
         )
         self.max_moons.setToolTip(
             "Keep at most this many detections, strongest first.\n"
@@ -1479,7 +1501,8 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
 
         fdef = FILTERS[self.filter_id]
         self.amount = self._add_double(
-            "Amount", fdef.default_params["amount"], 0.0, 1000.0, step=0.1, decimals=1
+            "Amount", fdef.default_params["amount"], 0.0, 1000.0, step=0.1, decimals=1,
+            power=3,
         )
         self.adaptive = QCheckBox("Contrast Adaptive")
         self.adaptive.setToolTip(
@@ -1514,15 +1537,15 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
         self._form.addRow(auto_row)
         self._add_per_channel_option(auto_layout)
 
-        self.target_noise = QDoubleSpinBox()
+        self.target_noise = DoubleSpinBox()
         self.target_noise.setRange(0.0, 20.0)
         self.target_noise.setDecimals(1)
         self.target_noise.setSingleStep(0.1)
         self.target_noise.setValue(float(fdef.default_params.get("target_noise", 3.5)))
         self.target_noise.setToolTip("Maximum peak-normalized noise score to allow.")
-        self._form.addRow("Target noise", self.target_noise)
+        add_spin_row(self._form, "Target noise", self.target_noise)
 
-        self.target_contrast = QDoubleSpinBox()
+        self.target_contrast = DoubleSpinBox()
         self.target_contrast.setRange(0.0, 100.0)
         self.target_contrast.setDecimals(0)
         self.target_contrast.setSingleStep(1.0)
@@ -1532,7 +1555,7 @@ class AdaptiveDeconvDialog(_AutoSearchMixin, _FilterDialog):
         self.target_contrast.setToolTip(
             "Target brightness increase (percent), matched without going over."
         )
-        self._form.addRow("Target contrast", self.target_contrast)
+        add_spin_row(self._form, "Target contrast", self.target_contrast)
         self._init_auto_button((
             self.amount, self.adaptive, self.luminance,
             self.per_channel, self.target_noise, self.target_contrast,
@@ -1677,7 +1700,8 @@ class WienerDeconvDialog(_FilterDialog):
     def _build_filter_params(self) -> None:
         fdef = FILTERS[self.filter_id]
         self.amount = self._add_double(
-            "Amount", fdef.default_params["amount"], 0.0, 200.0, step=0.1, decimals=1
+            "Amount", fdef.default_params["amount"], 0.0, 200.0, step=0.1, decimals=1,
+            power=2,
         )
         self.adaptive = QCheckBox("Contrast Adaptive")
         self.adaptive.setToolTip(
@@ -1748,7 +1772,7 @@ class DeglowDialog(_FilterDialog):
                 self._form.addRow(self.blackpoint_compensation)
             spin = self._add_double(label, FILTERS[self.filter_id].default_params[key],
                                     lo, hi, step=0.1 if key.startswith('blackpoint_') else 1.0,
-                                    decimals=decimals)
+                                    decimals=decimals, **_deglow_slider(key))
             spin.setSuffix(suffix)
             spin.setToolTip(tip)
             spin.setKeyboardTracking(False)
@@ -1802,7 +1826,7 @@ class StretchContrastDialog(_FilterDialog):
 
     def _build_filter_params(self) -> None:
         fdef = FILTERS[self.filter_id]
-        self.amount = QDoubleSpinBox()
+        self.amount = DoubleSpinBox()
         self.amount.setRange(0.0, 100.0)
         self.amount.setDecimals(0)
         self.amount.setSingleStep(1.0)
@@ -1814,7 +1838,7 @@ class StretchContrastDialog(_FilterDialog):
             "0% is black."
         )
         self.amount.valueChanged.connect(lambda _: self.params_changed.emit())
-        self._form.addRow("Stretch to", self.amount)
+        add_spin_row(self._form, "Stretch to", self.amount)
 
         self.set_help_text(
             "Stretches OKLab luminance using proportional RGB scaling so the "
@@ -1853,6 +1877,7 @@ class SaturationVibranceDialog(_FilterDialog):
             10.0,
             step=0.05,
             decimals=2,
+            **_NEUTRAL_AT_ONE,
         )
         self.saturation.setToolTip("1.00 = 100% saturation (no change).")
         self.vibrance = self._add_double(
@@ -1862,6 +1887,7 @@ class SaturationVibranceDialog(_FilterDialog):
             10.0,
             step=0.05,
             decimals=2,
+            **_NEUTRAL_AT_ONE,
         )
         self.vibrance.setToolTip(
             "1.00 = 100% vibrance (no change). Boosts low-chroma areas more than "
@@ -1952,14 +1978,13 @@ class LevelsDialog(_FilterDialog):
         self._in_max.setToolTip("Input maximum")
         self._form.addRow("Input", in_row)
 
-        self._gamma = QDoubleSpinBox()
+        self._gamma = DoubleSpinBox()
         self._gamma.setRange(0.10, 10.0)
         self._gamma.setDecimals(2)
         self._gamma.setSingleStep(0.05)
         self._gamma.setValue(1.0)
-        _fit_spin_width(self._gamma)
         self._gamma.valueChanged.connect(lambda _: self._on_level_spin_changed())
-        self._form.addRow("Gamma", self._gamma)
+        add_spin_row(self._form, "Gamma", self._gamma, **_NEUTRAL_AT_ONE)
         self._gamma.setToolTip("1.00 = no midtone change. Values above 1 brighten midtones.")
 
         out_row, self._out_min, self._out_max = _make_level_pct_pair_row(
@@ -2151,7 +2176,7 @@ class MergeWaveletDetailDialog(_FilterDialog):
         lbl.setWordWrap(True)
         self._form.addRow("Secondary:", lbl)
 
-        self._scales_spin = QSpinBox()
+        self._scales_spin = SpinBox()
         self._scales_spin.setRange(0, 4)
         self._scales_spin.setValue(3)
         self._scales_spin.setToolTip(
@@ -2161,7 +2186,7 @@ class MergeWaveletDetailDialog(_FilterDialog):
             "4 = all four scales including the coarsest detail band."
         )
         self._scales_spin.valueChanged.connect(lambda _: self.params_changed.emit())
-        self._form.addRow("Scales:", self._scales_spin)
+        add_spin_row(self._form, "Scales:", self._scales_spin)
 
     def get_params(self) -> dict[str, Any]:
         p = super().get_params()
@@ -2443,10 +2468,10 @@ def edit_filter_params(
 
     if filter_id == "wavelet_sharpen":
         for key in ("fine", "medium", "coarse", "chunky"):
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setRange(0.0, 300.0)
             spin.setValue(params.get(key, fdef.default_params.get(key, 0.0)))
-            form.addRow(key.capitalize(), spin)
+            add_spin_row(form, key.capitalize(), spin, power=2, step=0.1)
             widgets[key] = spin
         luminance = QCheckBox("Luminance (BT.709)")
         luminance.setToolTip(
@@ -2471,16 +2496,16 @@ def edit_filter_params(
         per_channel = _step_per_channel_box(params, is_grayscale)
         form.addRow(per_channel)
         widgets["per_channel"] = per_channel
-        target_noise = QDoubleSpinBox()
+        target_noise = DoubleSpinBox()
         target_noise.setRange(0.0, 20.0)
         target_noise.setDecimals(1)
         target_noise.setSingleStep(0.1)
         target_noise.setValue(
             float(params.get("target_noise", fdef.default_params.get("target_noise", 3.0)))
         )
-        form.addRow("Target noise", target_noise)
+        add_spin_row(form, "Target noise", target_noise)
         widgets["target_noise"] = target_noise
-        target_contrast = QDoubleSpinBox()
+        target_contrast = DoubleSpinBox()
         target_contrast.setRange(0.0, 100.0)
         target_contrast.setDecimals(0)
         target_contrast.setSingleStep(1.0)
@@ -2492,7 +2517,7 @@ def edit_filter_params(
                 )
             )
         )
-        form.addRow("Target contrast", target_contrast)
+        add_spin_row(form, "Target contrast", target_contrast)
         widgets["target_contrast"] = target_contrast
 
         def _sync_wavelet_auto(checked: bool) -> None:
@@ -2514,12 +2539,12 @@ def edit_filter_params(
         for key, label, lo, hi in (("start", "Start (% Nyquist)", MIN_START, 141.4),
                                    ("feather", "Feather width (%)", .5, MAX_FEATHER),
                                    ("curve", "Curve", -5., 5.)):
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setRange(lo, hi)
             spin.setDecimals(1)
             spin.setKeyboardTracking(False)
             spin.setValue(params.get(key, fdef.default_params[key]))
-            form.addRow(label, spin)
+            add_spin_row(form, label, spin, step=0.1 if key == "curve" else 1.0)
             widgets[key] = spin
         auto_box = QCheckBox("Auto")
         auto_box.setToolTip("Choose a new denoise curve for each image, after preceding batch steps.")
@@ -2536,18 +2561,18 @@ def edit_filter_params(
         widgets["_sync_auto"] = _sync_fft_auto
     elif filter_id == "wavelet_denoise":
         for key in ("fine", "medium", "coarse"):
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setRange(0.0, 20.0)
             spin.setValue(params.get(key, fdef.default_params[key]))
-            form.addRow(key.capitalize(), spin)
+            add_spin_row(form, key.capitalize(), spin, step=0.1)
             widgets[key] = spin
     elif filter_id == "adaptive_deconv":
-        amount = QDoubleSpinBox()
+        amount = DoubleSpinBox()
         amount.setRange(0.0, 100.0)
         amount.setDecimals(1)
         amount.setSingleStep(0.1)
         amount.setValue(params.get("amount", fdef.default_params["amount"]))
-        form.addRow("Amount", amount)
+        add_spin_row(form, "Amount", amount, power=2)
         widgets["amount"] = amount
         adaptive = QCheckBox("Contrast Adaptive")
         adaptive.setToolTip(
@@ -2578,16 +2603,16 @@ def edit_filter_params(
         per_channel = _step_per_channel_box(params, is_grayscale)
         form.addRow(per_channel)
         widgets["per_channel"] = per_channel
-        target_noise = QDoubleSpinBox()
+        target_noise = DoubleSpinBox()
         target_noise.setRange(0.0, 20.0)
         target_noise.setDecimals(1)
         target_noise.setSingleStep(0.1)
         target_noise.setValue(
             float(params.get("target_noise", fdef.default_params.get("target_noise", 3.5)))
         )
-        form.addRow("Target noise", target_noise)
+        add_spin_row(form, "Target noise", target_noise)
         widgets["target_noise"] = target_noise
-        target_contrast = QDoubleSpinBox()
+        target_contrast = DoubleSpinBox()
         target_contrast.setRange(0.0, 100.0)
         target_contrast.setDecimals(0)
         target_contrast.setSingleStep(1.0)
@@ -2599,7 +2624,7 @@ def edit_filter_params(
                 )
             )
         )
-        form.addRow("Target contrast", target_contrast)
+        add_spin_row(form, "Target contrast", target_contrast)
         widgets["target_contrast"] = target_contrast
 
         def _sync_deconv_auto(checked: bool) -> None:
@@ -2616,12 +2641,12 @@ def edit_filter_params(
         _sync_deconv_auto(auto_box.isChecked())
         widgets["_sync_auto"] = _sync_deconv_auto
     elif filter_id == "wiener_deconv":
-        amount = QDoubleSpinBox()
+        amount = DoubleSpinBox()
         amount.setRange(0.0, 200.0)
         amount.setDecimals(1)
         amount.setSingleStep(0.1)
         amount.setValue(params.get("amount", fdef.default_params["amount"]))
-        form.addRow("Amount", amount)
+        add_spin_row(form, "Amount", amount, power=2)
         widgets["amount"] = amount
         adaptive = QCheckBox("Contrast Adaptive")
         adaptive.setToolTip(
@@ -2641,7 +2666,7 @@ def edit_filter_params(
         form.addRow(oklab)
         widgets["oklab"] = oklab
     elif filter_id == "stretch_contrast":
-        amount = QDoubleSpinBox()
+        amount = DoubleSpinBox()
         amount.setRange(0.0, 100.0)
         amount.setDecimals(0)
         amount.setSingleStep(1.0)
@@ -2649,7 +2674,7 @@ def edit_filter_params(
         amount.setValue(
             float(params.get("amount", fdef.default_params.get("amount", 100.0)))
         )
-        form.addRow("Stretch to", amount)
+        add_spin_row(form, "Stretch to", amount)
         widgets["amount"] = amount
     elif filter_id == "colour_matrix":
         matrix = params.get("matrix", fdef.default_params["matrix"])
@@ -2659,12 +2684,12 @@ def edit_filter_params(
         widgets["matrix"] = matrix_widgets
     elif filter_id == "saturation_vibrance":
         for key, label in (("saturation", "Saturation"), ("vibrance", "Vibrance")):
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setRange(0.0, 10.0)
             spin.setDecimals(2)
             spin.setSingleStep(0.05)
             spin.setValue(params.get(key, fdef.default_params[key]))
-            form.addRow(label, spin)
+            add_spin_row(form, label, spin, **_NEUTRAL_AT_ONE)
             widgets[key] = spin
     elif filter_id == "levels":
         channel_data = normalize_levels_params(params)
@@ -2683,10 +2708,10 @@ def edit_filter_params(
         )
         form.addRow("Input", in_row)
 
-        gamma_spin = QDoubleSpinBox()
+        gamma_spin = DoubleSpinBox()
         gamma_spin.setRange(0.10, 10.0)
         gamma_spin.setDecimals(2)
-        form.addRow("Gamma", gamma_spin)
+        add_spin_row(form, "Gamma", gamma_spin, step=0.05, **_NEUTRAL_AT_ONE)
         level_spins["gamma"] = gamma_spin
 
         out_row, level_spins["out_min"], level_spins["out_max"] = _make_level_pct_pair_row(
@@ -2738,7 +2763,7 @@ def edit_filter_params(
         for spin in level_spins.values():
             spin.valueChanged.connect(lambda _: _mark_preset_dirty())
     elif filter_id == "scale_image":
-        percent = QDoubleSpinBox()
+        percent = DoubleSpinBox()
         percent.setRange(0.01, 10_000.0)
         percent.setDecimals(2)
         percent.setSingleStep(1.0)
@@ -2748,10 +2773,10 @@ def edit_filter_params(
             "Scale factor applied to each image. Width and height follow this "
             "when aspect ratio is maintained."
         )
-        form.addRow("Scale", percent)
+        add_spin_row(form, "Scale", percent, **SCALE_PERCENT_SLIDER)
         widgets["percent"] = percent
 
-        width_percent = QDoubleSpinBox()
+        width_percent = DoubleSpinBox()
         width_percent.setRange(0.01, 10_000.0)
         width_percent.setDecimals(2)
         width_percent.setSingleStep(1.0)
@@ -2760,10 +2785,10 @@ def edit_filter_params(
             float(params.get("width_percent", fdef.default_params["width_percent"]))
         )
         width_percent.setToolTip("Horizontal scale relative to each image's original width.")
-        form.addRow("Width", width_percent)
+        add_spin_row(form, "Width", width_percent, **SCALE_PERCENT_SLIDER)
         widgets["width_percent"] = width_percent
 
-        height_percent = QDoubleSpinBox()
+        height_percent = DoubleSpinBox()
         height_percent.setRange(0.01, 10_000.0)
         height_percent.setDecimals(2)
         height_percent.setSingleStep(1.0)
@@ -2772,7 +2797,7 @@ def edit_filter_params(
             float(params.get("height_percent", fdef.default_params["height_percent"]))
         )
         height_percent.setToolTip("Vertical scale relative to each image's original height.")
-        form.addRow("Height", height_percent)
+        add_spin_row(form, "Height", height_percent, **SCALE_PERCENT_SLIDER)
         widgets["height_percent"] = height_percent
 
         aspect = QCheckBox("Maintain aspect ratio")
@@ -2840,7 +2865,7 @@ def edit_filter_params(
         aspect.toggled.connect(_sync_scale_aspect)
         widgets["_sync_auto"] = _sync_scale_aspect
     elif filter_id == "rotate_image":
-        angle = QDoubleSpinBox()
+        angle = DoubleSpinBox()
         angle.setRange(-3600.0, 3600.0)
         angle.setDecimals(2)
         angle.setSingleStep(0.01)
@@ -2850,7 +2875,7 @@ def edit_filter_params(
             "Rotation angle in degrees. Positive = counter-clockwise (CCW). "
             "The canvas expands to fit unless cropped."
         )
-        form.addRow("Angle", angle)
+        add_spin_row(form, "Angle", angle, lo=-180.0, hi=180.0, centre=0.0, power=3)
         widgets["angle"] = angle
 
         presets_row = QHBoxLayout()
@@ -2892,7 +2917,7 @@ def edit_filter_params(
         form.addRow(autocrop)
         widgets["autocrop"] = autocrop
 
-        border = QDoubleSpinBox()
+        border = DoubleSpinBox()
         border.setRange(0.0, 65535.0)
         border.setDecimals(0)
         border.setSuffix(" px")
@@ -2901,10 +2926,10 @@ def edit_filter_params(
             "Pixels kept around the detected object on every side. "
             "If that reaches past the frame, the canvas expands."
         )
-        form.addRow("Border", border)
+        add_spin_row(form, "Border", border, hi=1000.0, power=2)
         widgets["border_px"] = border
 
-        min_bright = QDoubleSpinBox()
+        min_bright = DoubleSpinBox()
         min_bright.setRange(0.0, 100.0)
         min_bright.setDecimals(1)
         min_bright.setSuffix(" %")
@@ -2920,10 +2945,10 @@ def edit_filter_params(
             "Pixels at least this bright relative to each image's peak "
             "luminance are treated as the central object."
         )
-        form.addRow("Min brightness", min_bright)
+        add_spin_row(form, "Min brightness", min_bright)
         widgets["min_brightness_pct"] = min_bright
 
-        width = QDoubleSpinBox()
+        width = DoubleSpinBox()
         width.setRange(0.0, 65535.0)
         width.setDecimals(0)
         width.setSuffix(" px")
@@ -2933,10 +2958,10 @@ def edit_filter_params(
             "Output width in pixels. Same as image uses each file's full "
             "width. Larger than an image expands the canvas (black padding)."
         )
-        form.addRow("Width", width)
+        add_spin_row(form, "Width", width, hi=4096.0)
         widgets["width"] = width
 
-        height = QDoubleSpinBox()
+        height = DoubleSpinBox()
         height.setRange(0.0, 65535.0)
         height.setDecimals(0)
         height.setSuffix(" px")
@@ -2946,10 +2971,10 @@ def edit_filter_params(
             "Output height in pixels. Same as image uses each file's full "
             "height. Larger than an image expands the canvas (black padding)."
         )
-        form.addRow("Height", height)
+        add_spin_row(form, "Height", height, hi=4096.0)
         widgets["height"] = height
 
-        offset_x = QDoubleSpinBox()
+        offset_x = DoubleSpinBox()
         offset_x.setRange(-65535.0, 65535.0)
         offset_x.setDecimals(0)
         offset_x.setSuffix(" px")
@@ -2960,10 +2985,10 @@ def edit_filter_params(
             "Horizontal shift of the crop centre from each image's middle. "
             "Positive moves the crop to the right."
         )
-        form.addRow("Offset X", offset_x)
+        add_spin_row(form, "Offset X", offset_x, lo=-2048.0, hi=2048.0)
         widgets["offset_x"] = offset_x
 
-        offset_y = QDoubleSpinBox()
+        offset_y = DoubleSpinBox()
         offset_y.setRange(-65535.0, 65535.0)
         offset_y.setDecimals(0)
         offset_y.setSuffix(" px")
@@ -2974,7 +2999,7 @@ def edit_filter_params(
             "Vertical shift of the crop centre from each image's middle. "
             "Positive moves the crop down."
         )
-        form.addRow("Offset Y", offset_y)
+        add_spin_row(form, "Offset Y", offset_y, lo=-2048.0, hi=2048.0)
         widgets["offset_y"] = offset_y
 
         def _sync_crop_mode(_checked: bool | None = None) -> None:
@@ -2998,7 +3023,7 @@ def edit_filter_params(
         for key, label, lo, hi, decimals, suffix, tip in DEGLOW_CONTROLS:
             if key == 'blackpoint_min':
                 form.addRow(blackpoint)
-            spin = QDoubleSpinBox()
+            spin = DoubleSpinBox()
             spin.setObjectName(key)
             spin.setRange(lo, hi)
             spin.setDecimals(decimals)
@@ -3007,7 +3032,7 @@ def edit_filter_params(
             spin.setToolTip(tip)
             spin.setKeyboardTracking(False)
             spin.setValue(float(params.get(key, fdef.default_params[key])))
-            form.addRow(label, spin)
+            add_spin_row(form, label, spin, **_deglow_slider(key))
             widgets[key] = spin
 
         def _sync_blackpoint(*_) -> None:
@@ -3024,14 +3049,14 @@ def edit_filter_params(
         widgets['_sync_auto'] = _sync_blackpoint
     elif filter_id == "moon_enhance":
         specs = (
-            ("brightness", "Max moon brightness", 0.0, 100.0, 0, " %"),
-            ("sensitivity", "Sensitivity", 1.0, 50.0, 1, ""),
-            ("radius_scale", "Radius scale", 0.2, 3.0, 1, ""),
-            ("planet_margin", "Planet margin", 0.0, 2000.0, 0, ""),
-            ("max_moons", "Max moons", 1.0, 100.0, 0, ""),
+            ("brightness", "Max moon brightness", 0.0, 100.0, 0, " %", {}),
+            ("sensitivity", "Sensitivity", 1.0, 50.0, 1, "", {"step": 0.5}),
+            ("radius_scale", "Radius scale", 0.2, 3.0, 1, "", {"step": 0.1}),
+            ("planet_margin", "Planet margin", 0.0, 2000.0, 0, "", {"power": 2}),
+            ("max_moons", "Max moons", 1.0, 100.0, 0, "", {"power": 2}),
         )
-        for key, label, lo, hi, decimals, suffix in specs:
-            spin = QDoubleSpinBox()
+        for key, label, lo, hi, decimals, suffix, slider in specs:
+            spin = DoubleSpinBox()
             spin.setRange(lo, hi)
             spin.setDecimals(decimals)
             if suffix:
@@ -3042,7 +3067,7 @@ def edit_filter_params(
                     "Set to 0 for Auto (measure the surrounding planet/ring glow)."
                 )
             spin.setValue(float(params.get(key, fdef.default_params[key])))
-            form.addRow(label, spin)
+            add_spin_row(form, label, spin, **slider)
             widgets[key] = spin
         relative = QCheckBox("Retain relative brightness")
         relative.setChecked(bool(params.get(

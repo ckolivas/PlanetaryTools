@@ -5,10 +5,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from PyQt6.QtWidgets import QCheckBox, QDoubleSpinBox, QLabel
+from PyQt6.QtWidgets import QCheckBox, QLabel
 
 from planetary_tools.core.align import align_channel
 from planetary_tools.ui.dialogs import _FilterDialog
+from planetary_tools.ui.value_slider import DoubleSpinBox, add_spin_row
 
 
 class AlignRgbDialog(_FilterDialog):
@@ -27,7 +28,7 @@ class AlignRgbDialog(_FilterDialog):
             "Masking does not remove pixels from the resulting image."
         )
         self._form.addRow(self._mask_enabled)
-        self._mask_percent = QDoubleSpinBox()
+        self._mask_percent = DoubleSpinBox()
         self._mask_percent.setRange(0, 100)
         self._mask_percent.setDecimals(1)
         self._mask_percent.setValue(25)
@@ -37,7 +38,7 @@ class AlignRgbDialog(_FilterDialog):
             "Exclude this bottom percentage of each channel's\n"
             "own minimum-to-maximum perceptual brightness range."
         )
-        self._form.addRow("Brightness mask", self._mask_percent)
+        add_spin_row(self._form, "Brightness mask", self._mask_percent)
 
         self._derotate = QCheckBox("Derotate")
         self._derotate.setChecked(True)
@@ -46,14 +47,14 @@ class AlignRgbDialog(_FilterDialog):
             "Uncheck for faster, shift-only alignment."
         )
         self._form.addRow(self._derotate)
-        self._max_angle = QDoubleSpinBox()
+        self._max_angle = DoubleSpinBox()
         self._max_angle.setRange(.5, 180)
         self._max_angle.setDecimals(2)
         self._max_angle.setValue(45)
         self._max_angle.setSuffix(" °")
         self._max_angle.setKeyboardTracking(False)
         self._max_angle.setToolTip("Search this many degrees either side of zero.")
-        self._form.addRow("Max search angle", self._max_angle)
+        add_spin_row(self._form, "Max search angle", self._max_angle, power=2)
 
         self._mask_enabled.toggled.connect(self._mask_percent.setEnabled)
         self._derotate.toggled.connect(self._max_angle.setEnabled)

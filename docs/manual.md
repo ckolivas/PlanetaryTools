@@ -156,6 +156,14 @@ Most filter docks share preview, input/output readouts and preset controls. Trea
 3. Choose Default to start from the built-in settings, Last to recall the last accepted settings, or a named preset. Save creates or updates a reusable preset; reserved presets cannot be deleted.
 4. Click OK to apply the current settings. Cancel discards the tool session. Turning preview off does not disable the operation when you click OK.
 
+### Sliders and number boxes
+
+Most number boxes have a slider. Drag it, or click beside the handle to move in larger steps; the box shows the exact value. To enter an exact value, type it, use the box's arrows, or turn the mouse wheel over the box. The wheel over a slider does not change its value, so panels can be scrolled safely. Slider and box always match, including after a preset or Auto, and are unavailable together.
+
+- Settings with a wide range, such as the Wavelet Sharpen amounts, change more slowly towards the low end of the slider. Saturation, Vibrance, Gamma and the rotation angle change more slowly around the middle, which is no change.
+- Some sliders cover only the most useful part of the range: 10% to 400% for Scale Image, 180° either way for rotation, and -2 to 2 for the Colour Correction Matrix. Crop sizes, offsets and borders, and the Caption font size, are limited in the same way. A value typed beyond the slider's range still applies, and the handle stays at the end.
+- Batch step settings have the same kind of sliders. In Curves, drag the points on the graph instead.
+
 ### Input and output
 
 Minimum and maximum levels are shown as percentages. Enhance tools also show brightness increase and a noise score. Output statistics are measured before clipping; they can show values below 0% or above 100%.
