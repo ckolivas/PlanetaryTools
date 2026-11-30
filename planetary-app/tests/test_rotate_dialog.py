@@ -1,5 +1,7 @@
 """Rotation preview preserves the source and shares the final rendering path."""
 import os
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -22,6 +24,11 @@ class RotateDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        presets = patch('planetary_tools.core.presets.PRESET_DIR', Path(folder.name))
+        presets.start()
+        self.addCleanup(presets.stop)
         self.data = np.random.default_rng(12).random((18, 30, 3), dtype=np.float32)
         self.window = MainWindow()
         self.window._document = ImageDocument(self.data.copy())

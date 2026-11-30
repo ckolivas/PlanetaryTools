@@ -34,9 +34,10 @@ class DetachableDockTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         settings = QSettings(str(Path(folder.name) / 'settings.ini'), QSettings.Format.IniFormat)
-        p = patch('planetary_tools.ui.main_window.QSettings', return_value=settings)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (patch('planetary_tools.ui.main_window.QSettings', return_value=settings),
+                  patch('planetary_tools.core.presets.PRESET_DIR', Path(folder.name) / 'presets')):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_edit_survives_detach_redock_and_close_still_cancels(self):
         for tool in ('filter', 'crop'):

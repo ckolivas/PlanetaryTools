@@ -1,6 +1,9 @@
 """Mouse crop selection uses image coordinates and the existing crop lifecycle."""
 import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import numpy as np
@@ -19,6 +22,13 @@ class CropSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        presets = patch('planetary_tools.core.presets.PRESET_DIR', Path(folder.name))
+        presets.start()
+        self.addCleanup(presets.stop)
 
     def drag(self, canvas, start, end, modifiers=Qt.KeyboardModifier.NoModifier):
         first = canvas.mapFromScene(QPointF(*start))
