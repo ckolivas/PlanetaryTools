@@ -160,7 +160,10 @@ class AnimateDialog(QDialog):
         self._table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self._table.verticalHeader().setVisible(False)
         self._table.setMinimumHeight(140)
-        QShortcut(QKeySequence.StandardKey.Delete, self._table).activated.connect(self._remove)
+        QShortcut(
+            QKeySequence.StandardKey.Delete, self._table,
+            context=Qt.ShortcutContext.WidgetShortcut,
+        ).activated.connect(self._remove)
         fl.addWidget(self._table)
 
         order = QHBoxLayout()

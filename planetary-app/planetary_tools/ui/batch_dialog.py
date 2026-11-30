@@ -157,9 +157,10 @@ class BatchDialog(QDialog):
         self._input_list.setTextElideMode(Qt.TextElideMode.ElideNone)
         self._input_list.setMinimumHeight(90)
         self._input_list.setMaximumHeight(160)
-        QShortcut(QKeySequence.StandardKey.Delete, self._input_list).activated.connect(
-            self._remove_input_files
-        )
+        QShortcut(
+            QKeySequence.StandardKey.Delete, self._input_list,
+            context=Qt.ShortcutContext.WidgetShortcut,
+        ).activated.connect(self._remove_input_files)
         in_layout.addRow(self._input_list)
         remove_files = QPushButton("Remove")
         remove_files.clicked.connect(self._remove_input_files)
@@ -179,9 +180,10 @@ class BatchDialog(QDialog):
         self._step_list = QListWidget()
         self._step_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self._step_list.model().rowsMoved.connect(self._on_steps_reordered)
-        QShortcut(QKeySequence.StandardKey.Delete, self._step_list).activated.connect(
-            self._remove_step
-        )
+        QShortcut(
+            QKeySequence.StandardKey.Delete, self._step_list,
+            context=Qt.ShortcutContext.WidgetShortcut,
+        ).activated.connect(self._remove_step)
         pipe_layout.addWidget(self._step_list)
 
         filter_row = QHBoxLayout()

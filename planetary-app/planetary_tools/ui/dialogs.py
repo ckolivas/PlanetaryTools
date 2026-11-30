@@ -2004,6 +2004,9 @@ class LevelsDialog(_FilterDialog):
         in_row, self._in_min, self._in_max = _make_level_pct_pair_row(
             0.0, 100.0, on_change=self._on_level_spin_changed,
         )
+        for spin in (self._in_min, self._in_max):
+            # Each limit moves the other, so part of a typed number must not count.
+            spin.setKeyboardTracking(False)
         self._in_min.setToolTip("Input minimum")
         self._in_max.setToolTip("Input maximum")
         self._form.addRow("Input", in_row)
@@ -2094,6 +2097,12 @@ class LevelsDialog(_FilterDialog):
                 self._loading_channel = False
         self._store_spins_in_channel(self._editing_channel)
         self.params_changed.emit()
+
+    def _accept(self) -> None:
+        # OK may not take the focus, which would otherwise enter a typed limit.
+        self._in_min.interpretText()
+        self._in_max.interpretText()
+        super()._accept()
 
     def _store_spins_in_channel(self, channel: str) -> None:
         self._channel_params[channel] = {

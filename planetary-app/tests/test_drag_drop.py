@@ -8,8 +8,10 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from planetary_tools.batch.pipeline import PipelineStep
 from planetary_tools.ui.animate_dialog import AnimateDialog
 from planetary_tools.ui.batch_dialog import BatchDialog
 from planetary_tools.ui.compose_dialog import RGBComposeDialog
@@ -174,6 +176,34 @@ class DragDropTests(unittest.TestCase):
                     view.startDrag(Qt.DropAction.MoveAction)
                     drag.return_value.exec.assert_called_once_with(Qt.DropAction.MoveAction)
                     self.assertEqual(view.model().rowCount(), 3)
+
+    def test_delete_key_removes_only_from_the_focused_list(self):
+        def press(dialog, widget):
+            dialog.activateWindow()
+            widget.setFocus()
+            self.app.processEvents()
+            self.assertTrue(widget.hasFocus())
+            QTest.keyClick(widget, Qt.Key.Key_Delete)
+        batch = self.dialog(BatchDialog)
+        batch._receive_files(self.paths)
+        batch._steps = [PipelineStep('wavelet_sharpen', {}), PipelineStep('deglow', {})]
+        batch._refresh_step_list()
+        batch._input_list.setCurrentRow(0)
+        batch._step_list.setCurrentRow(1)
+        press(batch, batch._output_dir)
+        self.assertEqual((len(batch._input_files), len(batch._steps)), (3, 2))
+        press(batch, batch._input_list)
+        self.assertEqual((batch._input_files, len(batch._steps)), (self.paths[1:], 2))
+        press(batch, batch._step_list)
+        self.assertEqual((len(batch._input_files), [s.filter_id for s in batch._steps]),
+                         (2, ['wavelet_sharpen']))
+        animate = self.dialog(AnimateDialog)
+        animate._receive_files(self.paths)
+        animate._table.selectRow(0)
+        press(animate, animate._format)
+        self.assertEqual(len(animate._paths), 3)
+        press(animate, animate._table)
+        self.assertEqual(animate._paths, self.paths[1:])
 
     def test_animation_interpolation_disables_manual_reorder(self):
         dialog = self.dialog(AnimateDialog)

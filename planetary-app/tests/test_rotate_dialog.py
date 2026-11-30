@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import numpy as np
+from PyQt6.QtCore import QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from planetary_tools.core.document import ImageDocument
 from planetary_tools.core.rotate import rotate_image
@@ -112,6 +113,59 @@ class RotateDialogTests(unittest.TestCase):
             self.window._run_rotate_image()
         np.testing.assert_array_equal(self.window._document.data, rotate_image(
             self.data, -41, crop_to_original=True))
+
+    def answer_prompt(self, button):
+        """Click a button in the open-tool prompt; returns whether it was enabled."""
+        seen = []
+
+        def click():
+            box = QApplication.activeModalWidget()
+            self.assertIsInstance(box, QMessageBox)
+            chosen = next(b for b in box.buttons() if b.text() == button)
+            seen.append(chosen.isEnabled())
+            (chosen if chosen.isEnabled() else box.button(QMessageBox.StandardButton.Cancel)).click()
+        QTimer.singleShot(0, click)
+        return seen
+
+    def test_follow_up_waits_until_the_open_tool_is_committed(self):
+        calls = []
+
+        def follow_up():
+            calls.append((self.window._filter_dialog_open, self.window._undo.stack.can_undo()))
+
+        def interact():
+            # No cached preview: applying renders while timers still run.
+            dlg = self.window._active_tool_dlg
+            dlg.preview.setChecked(False)
+            dlg._angle.setValue(35)
+            self.answer_prompt('Apply')
+            self.assertTrue(self.window._guard_filter_dialog('Levels', follow_up))
+
+        def slow_rotate(*args, **kwargs):
+            time.sleep(.1)
+            return rotate_image(*args, **kwargs)
+        QTimer.singleShot(0, interact)
+        with patch('planetary_tools.ui.main_window.rotate_image', slow_rotate):
+            self.window._run_rotate_image()
+        QTest.qWait(50)
+        self.assertEqual(calls, [(False, True)])
+
+    def test_prompt_cannot_apply_a_caption_that_does_not_fit(self):
+        results = []
+
+        def interact():
+            dlg = self.window._active_tool_dlg
+            for text in ('', 'Saturn ' * 200):
+                dlg.text.setPlainText(text)
+                self.assertFalse(dlg.has_caption())
+                enabled = self.answer_prompt('Apply')
+                self.window._guard_filter_dialog('Levels', lambda: results.append('ran'))
+                results.append((enabled, dlg.isVisible()))
+            dlg.reject()
+        QTimer.singleShot(0, interact)
+        with patch('planetary_tools.ui.caption_dialog.CaptionDialog.save_settings'):
+            self.window._run_caption()
+        self.assertEqual(results, [([False], True)] * 2)
 
     def test_noop_and_failure_restore_original(self):
         with patch.object(RotateImageDialog, 'exec', return_value=RotateImageDialog.DialogCode.Accepted):

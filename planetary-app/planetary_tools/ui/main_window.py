@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDockWidget,
     QLabel,
     QMainWindow,
@@ -1303,6 +1304,9 @@ class MainWindow(QMainWindow):
         )
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(apply_btn)
+        if tool_dlg is not None:
+            ok = tool_dlg.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+            apply_btn.setEnabled(ok.isEnabled())
         box.exec()
         clicked = box.clickedButton()
         if clicked is apply_btn:
@@ -1324,8 +1328,15 @@ class MainWindow(QMainWindow):
         if not self._filter_dialog_open:
             return False
         if self._resolve_active_filter_dialog(label):
-            QTimer.singleShot(0, retry)
+            QTimer.singleShot(0, lambda: self._run_after_tool_closes(retry))
         return True
+
+    def _run_after_tool_closes(self, action: Callable[[], None]) -> None:
+        # Timers still run while the closing tool renders its result.
+        if self._filter_dialog_open:
+            QTimer.singleShot(10, lambda: self._run_after_tool_closes(action))
+        else:
+            action()
 
     def _panel_width_for(self, dlg: QWidget) -> int:
         """Dock width that fits the panel, with room for the scroll bar a

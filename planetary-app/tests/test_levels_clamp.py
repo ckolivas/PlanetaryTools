@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import numpy as np
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog
 
 from planetary_tools.core.colour import linear_to_srgb, rgb_to_oklab_L, srgb_to_linear
@@ -153,6 +155,34 @@ class LevelsClampDialogTests(unittest.TestCase):
             np.testing.assert_array_equal(preview.data, expected)
             self.assertEqual(float(expected.max()) > 1., not enabled)
         self.assertEqual(len(changes), 2)
+
+    def test_typing_an_input_limit_keeps_the_other_until_it_is_entered(self):
+        panel = LevelsDialog()
+        self.addCleanup(panel.close)
+        panel.show()
+
+        def enter(spin, text, finish):
+            panel._in_min.setValue(40)
+            panel._in_max.setValue(80)
+            spin.setFocus()
+            spin.selectAll()
+            QTest.keyClicks(spin, text)
+            self.assertEqual((panel._in_min.value(), panel._in_max.value()), (40, 80))
+            finish(spin)
+            return panel._in_min.value(), panel._in_max.value()
+
+        def press_enter(spin):
+            QTest.keyClick(spin, Qt.Key.Key_Return)
+        self.assertEqual(enter(panel._in_max, '65', press_enter), (40, 65))
+        self.assertEqual(enter(panel._in_min, '9', press_enter), (9, 80))
+        self.assertEqual(enter(panel._in_max, '30', press_enter), (29.5, 30))
+        self.assertEqual(enter(panel._in_min, '90', press_enter), (90, 90.5))
+        # OK uses a value that was typed but not entered.
+        self.assertEqual(enter(panel._in_max, '65', lambda _: panel._accept()), (40, 65))
+        self.assertAlmostEqual(panel.get_params()['channels']['L']['in_max'], .65)
+        # Sliders and arrows still act at once.
+        panel._in_max.value_slider.setValue(200)
+        self.assertEqual((panel._in_min.value(), panel._in_max.value()), (19.5, 20))
 
     def test_preset_roundtrip_and_legacy_default(self):
         panel = LevelsDialog()
