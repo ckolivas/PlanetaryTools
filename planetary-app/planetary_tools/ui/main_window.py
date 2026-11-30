@@ -1444,7 +1444,7 @@ class MainWindow(QMainWindow):
 
     def _update_dialog_brightness(self) -> None:
         dlg = getattr(self, "_active_filter_dlg", None)
-        if dlg is None or self._document is None or not dlg.filter_id:
+        if dlg is None or self._document is None:
             return
         preview_on = self._preview.is_active and dlg.preview.isChecked()
         if not preview_on:

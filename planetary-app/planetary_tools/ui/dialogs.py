@@ -51,6 +51,7 @@ from planetary_tools.filters.registry import (
     CLAMP_PARAM,
     ENHANCE_FILTER_IDS,
     FILTERS,
+    FilterOutputStats,
     apply_filter,
     apply_filter_and_output_stats,
 )
@@ -714,9 +715,17 @@ class _FilterDialog(QWidget):
 
     def build_preview_func(self):
         """Capture controls on the UI thread; evaluate pixels/readouts together."""
-        if not self.filter_id:
-            return self.build_filter_func()
         from planetary_tools.ui.preview import PreviewResult
+
+        if not self.filter_id:
+            filter_func = self.build_filter_func()
+
+            def measured(data: np.ndarray, is_grayscale: bool) -> PreviewResult:
+                pixels = filter_func(data, is_grayscale)
+                return PreviewResult(
+                    pixels, FilterOutputStats(measure_brightness(pixels, pixels.ndim == 2)))
+
+            return measured
 
         filter_id = self.filter_id
         params = self.get_params()

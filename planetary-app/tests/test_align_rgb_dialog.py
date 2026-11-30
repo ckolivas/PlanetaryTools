@@ -12,9 +12,11 @@ from PyQt6.QtWidgets import QApplication
 from scipy.ndimage import rotate, shift
 
 from planetary_tools.core.align import align_channel
+from planetary_tools.core.brightness import measure_brightness
 from planetary_tools.core.document import ImageDocument
 from planetary_tools.core.field_derotate import apply_rigid, estimate_rigid, mask_alignment_background
 from planetary_tools.ui.align_rgb_dialog import AlignRgbDialog
+from planetary_tools.ui.dialogs import ExtractComponentDialog
 from planetary_tools.ui.main_window import MainWindow
 from test_alignment import planet
 
@@ -96,12 +98,15 @@ class AlignRgbDialogTests(unittest.TestCase):
                     self.assertLess(time.monotonic(), deadline, 'Preview did not finish')
                     QTest.qWait(10)
                 shown = window._preview.display_data().copy()
+                self.assertEqual(panel._output_label.text(),
+                                 measure_brightness(shown, False).format_line('Output — '))
                 expected[:] = [shown]
                 np.testing.assert_array_equal(window._document.data, data)
                 np.testing.assert_array_equal(shown[..., 1], green)
                 self.assertFalse(np.array_equal(shown[..., 0], data[..., 0]))
                 panel.preview.setChecked(False)
                 np.testing.assert_array_equal(window._preview.display_data(), data)
+                self.assertEqual(panel._output_label.text(), 'Output — (preview off)')
                 # Commit the latest settings even with preview disabled.
                 (panel._accept if accept else panel._reject)()
             except BaseException as exc:
@@ -123,6 +128,18 @@ class AlignRgbDialogTests(unittest.TestCase):
         finally:
             window._document.modified = False
             window.close()
+
+    def test_extract_component_measures_its_own_output(self):
+        data = np.zeros((20, 30, 3), dtype=np.float32)
+        data[5:10, 5:10] = (.2, .4, .6)
+        panel = ExtractComponentDialog()
+        self.addCleanup(panel.close)
+        for component, peak in (('red', 20), ('blue', 60), ('invert', 100)):
+            with self.subTest(component=component):
+                panel.set_params({'component': component})
+                result = panel.build_preview_func()(data, False)
+                self.assertAlmostEqual(result.stats.brightness.max_pct, peak, places=4)
+                np.testing.assert_array_equal(result.data, panel.build_filter_func()(data, False))
 
     def test_failed_apply_preserves_document_and_closes_preview(self):
         data = np.zeros((10, 12, 3), dtype=np.float32)
