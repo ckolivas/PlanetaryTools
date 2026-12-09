@@ -62,15 +62,11 @@ jobs:
 
       - name: Apply current packaging to the selected release
         if: inputs.release_tag != ''
-        shell: python
+        # Before Python is set up; the Linux container has no python yet.
+        shell: bash
         run: |
-          from pathlib import Path
-          import shutil
-          source = Path('.release-packaging/planetary-app')
-          target = Path('planetary-app')
-          shutil.copy2(source / 'planetary-tools.spec', target / 'planetary-tools.spec')
-          for name in ('check_packaged_media.py', 'check_packaged_macos.py'):
-              shutil.copy2(source / 'scripts' / name, target / 'scripts' / name)
+          cp -p .release-packaging/planetary-app/planetary-tools.spec planetary-app/
+          cp -p .release-packaging/planetary-app/scripts/check_packaged_{media,macos}.py planetary-app/scripts/
 
       - name: Setup Python
         if: ${{ !matrix.container }}
