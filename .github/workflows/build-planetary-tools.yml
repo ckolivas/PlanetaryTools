@@ -88,7 +88,7 @@ jobs:
             libxcb xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-cursor \
             libICE libSM
           rpm -q python3.12 mesa-libEGL libxkbcommon-x11 fontconfig dbus-libs xcb-util-cursor || true
-          python3.12 -m venv /opt/pt-venv
+          /usr/bin/python3.12 -m venv /opt/pt-venv
           echo /opt/pt-venv/bin >> "$GITHUB_PATH"
           ldd --version | head -n 1
 
