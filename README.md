@@ -23,7 +23,8 @@ application.
    On macOS, double-click the ZIP to extract **Planetary Tools.app**, drag it
    to **Applications**, then double-click it in Finder. No Terminal command
    or separate Python installation is needed. On Linux, make the executable
-   runnable if needed.
+   runnable if needed. It needs glibc 2.34 or newer: Ubuntu 22.04, Linux
+   Mint 21, Debian 12, Fedora 35, RHEL 9 or later.
 2. Launch PT and open a stacked image using **File > Open**, or drag one onto the main window.
 3. Choose a tool from **Enhance** or **Colours**, compare its preview, then
    click **OK** to apply it.

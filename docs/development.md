@@ -37,7 +37,9 @@ PyAV binary wheels supply the FFmpeg libraries used for motion interpolation
 and MP4. The application does not invoke an external FFmpeg executable.
 
 The Qt GUI needs the platform's graphics libraries. The Linux release build
-installs `libegl1` before testing its packaged application.
+runs in the `manylinux_2_34` container, with AlmaLinux 9's Python 3.12 and
+graphics libraries, so the executable runs on glibc 2.34 or newer. PyQt6's
+Linux wheels need glibc 2.34, so an older base cannot install current Qt.
 
 ## Tests
 
@@ -113,7 +115,7 @@ The [release workflow](../.github/workflows/build-planetary-tools.yml) builds:
 
 | Runner | Release asset |
 | --- | --- |
-| `ubuntu-latest` | `planetary-tools-linux` |
+| `ubuntu-latest` in `quay.io/pypa/manylinux_2_34_x86_64` | `planetary-tools-linux` |
 | `windows-latest` | `planetary-tools-windows.exe` |
 | `macos-15` (Apple Silicon) | `planetary-tools-macos-arm64.zip` |
 | `macos-15-intel` (Intel) | `planetary-tools-macos-intel.zip` |

@@ -23,6 +23,8 @@ jobs:
           - os: ubuntu-latest
             binary: planetary-tools
             asset: planetary-tools-linux
+            # Bundled libraries need the build's glibc or newer; PyQt6 wheels need 2.34.
+            container: quay.io/pypa/manylinux_2_34_x86_64
           - os: windows-latest
             binary: planetary-tools.exe
             asset: planetary-tools-windows.exe
@@ -36,6 +38,7 @@ jobs:
             architecture: x86_64
 
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
 
     steps:
       - name: Checkout
@@ -70,16 +73,24 @@ jobs:
               shutil.copy2(source / 'scripts' / name, target / 'scripts' / name)
 
       - name: Setup Python
+        if: ${{ !matrix.container }}
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Install Linux graphics libraries
-        if: runner.os == 'Linux'
+      # manylinux's own Pythons lack the shared libpython PyInstaller needs.
+      - name: Install Linux Python and graphics libraries
+        if: ${{ matrix.container }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1
+          dnf install -y --setopt=strict=0 python3.12 python3.12-devel mesa-libEGL mesa-libGL \
+            libxkbcommon libxkbcommon-x11 fontconfig freetype dbus-libs glib2 libX11 libX11-xcb \
+            libxcb xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-cursor \
+            libICE libSM
+          rpm -q python3.12 mesa-libEGL libxkbcommon-x11 fontconfig dbus-libs xcb-util-cursor || true
+          python3.12 -m venv /opt/pt-venv
+          echo /opt/pt-venv/bin >> "$GITHUB_PATH"
+          ldd --version | head -n 1
 
       - name: Install dependencies
         working-directory: planetary-app
